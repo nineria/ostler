@@ -206,7 +206,8 @@ OSTLER_UI=web/dist ./ostler          # serve the page from disk, then rebuild it
 cd web && pnpm run build
 ```
 
-Open pull requests against `develop` and squash-merge them by hand after `make check` passes locally; there is no CI.
+Open pull requests against `develop` and run `make check` locally first; there is no CI. A PR with no conflict is squash-merged and its branch deleted as soon
+as it opens ([`auto-merge.yml`](.github/workflows/auto-merge.yml)).
 `develop` reaches `main` by a pull request merged by hand.
 
 The page is React with Tailwind, TanStack Query and [ui-sdk](https://ui-sdk.dev), built with Vite+.
