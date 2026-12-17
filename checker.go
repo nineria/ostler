@@ -131,36 +131,30 @@ func (c *Checker) recheck() {
 	}
 }
 
-func firstLine(s string) string {
-	for _, l := range strings.Split(s, "\n") {
+// oneLine is the first (or last) non-empty line of s, cut to 140 bytes.
+func oneLine(s string, last bool) string {
+	lines := strings.Split(s, "\n")
+	for i := range lines {
+		l := lines[i]
+		if last {
+			l = lines[len(lines)-1-i]
+		}
 		if l = strings.TrimSpace(l); l != "" {
-			if len(l) > 140 {
-				l = l[:140]
-			}
-			return l
+			return trim(l, 140)
 		}
 	}
 	return ""
 }
 
-func lastLine(s string) string {
-	lines := strings.Split(strings.TrimSpace(s), "\n")
-	for i := len(lines) - 1; i >= 0; i-- {
-		if l := strings.TrimSpace(lines[i]); l != "" {
-			if len(l) > 140 {
-				l = l[:140]
-			}
-			return l
-		}
-	}
-	return ""
-}
+func firstLine(s string) string { return oneLine(s, false) }
+func lastLine(s string) string  { return oneLine(s, true) }
 
 func (c *Checker) exec(cmdline string, timeout time.Duration) (string, error) {
 	ctx, cancel := context.WithTimeout(c.ctx, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "sh", "-c", cmdline)
 	cmd.Dir, cmd.Env = c.dir, c.env
+	cmd.WaitDelay = 2 * time.Second // a child that outlives the killed shell must not hold us past the timeout
 	out, err := cmd.CombinedOutput()
 	return string(out), err
 }

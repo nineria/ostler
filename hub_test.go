@@ -79,6 +79,58 @@ func TestFingerprintSeesChangesAndIgnoresNodeModules(t *testing.T) {
 	}
 }
 
+func TestFingerprintWatchesSourceFoldersNamedDataButNotTopLevelOnes(t *testing.T) {
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "src", "data"), 0o755)
+	os.MkdirAll(filepath.Join(dir, "data"), 0o755)
+	os.WriteFile(filepath.Join(dir, "data", "big.db"), []byte("x"), 0o644)
+	n1, _, _ := fingerprint([]string{dir})
+	os.WriteFile(filepath.Join(dir, "src", "data", "model.ts"), []byte("x"), 0o644)
+	if n2, _, _ := fingerprint([]string{dir}); n2 != n1+1 {
+		t.Fatal("src/data should be watched, and top-level data ignored")
+	}
+}
+
+func TestSaveDisabledWritesAtomically(t *testing.T) {
+	h, _ := testHub(t, Service{ID: "c", Name: "c", Kind: "check", Check: "true"})
+	path := filepath.Join(t.TempDir(), "state.json")
+	h.items["c"].disable()
+	saveDisabled(path, h)
+	if got := loadDisabled(path); !got["c"] {
+		t.Fatalf("not saved: %v", got)
+	}
+	if m, _ := filepath.Glob(filepath.Join(filepath.Dir(path), ".ostler-*")); len(m) != 0 {
+		t.Fatalf("temp file left behind: %v", m)
+	}
+}
+
+func TestStopRightAfterStartLeavesNothingRunning(t *testing.T) {
+	pidFile := filepath.Join(t.TempDir(), "p")
+	r := testRunner(t, Service{Run: fmt.Sprintf("echo $$ > %s; sleep 300", pidFile)})
+	for i := 0; i < 20; i++ {
+		r.Start()
+		time.Sleep(time.Duration(i) * time.Millisecond)
+		r.Stop()
+	}
+	waitFor(t, "stopped", 12*time.Second, func() bool { return r.View().Pid == 0 })
+	time.Sleep(300 * time.Millisecond)
+	if raw, err := os.ReadFile(pidFile); err == nil {
+		pid, _ := strconv.Atoi(strings.TrimSpace(string(raw)))
+		if pid > 0 && alive(pid) {
+			t.Fatal("a process is still running after Stop")
+		}
+	}
+}
+
+func TestACheckDoesNotHangOnAChildHoldingThePipe(t *testing.T) {
+	c := newChecker(Service{ID: "k", Kind: "check", Check: "true"}, t.TempDir(), childEnv())
+	start := time.Now()
+	c.exec("(sleep 30 &) ; sleep 30", 500*time.Millisecond)
+	if d := time.Since(start); d > 5*time.Second {
+		t.Fatalf("exec held for %s", d)
+	}
+}
+
 func testRunner(t *testing.T, svc Service) *Runner {
 	t.Helper()
 	svc.ID, svc.Name, svc.Kind = "t", "t", "process"
@@ -423,9 +475,23 @@ func TestEditRoutesNeedHeaderHostAndOrigin(t *testing.T) {
 	if c := do("DELETE", "/api/services/n", "", ok); c != 200 {
 		t.Fatalf("delete: %d", c)
 	}
+	h.strictHosts = h.edit.hosts
+	evil := map[string]string{"X-Ostler": "1", "Host": "evil.example:8090"}
+	if c := do("POST", "/api/services/c/restart", "", evil); c != 403 {
+		t.Fatalf("action with a foreign host: %d", c)
+	}
+	if c := do("GET", "/api/services/c/logs", "", map[string]string{"Host": "evil.example:8090"}); c != 403 {
+		t.Fatalf("logs with a foreign host: %d", c)
+	}
+	if c := do("GET", "/api/services", "", map[string]string{"Host": "evil.example:8090"}); c != 403 {
+		t.Fatalf("list with a foreign host: %d", c)
+	}
 	h.edit = nil
 	if c := do("POST", "/api/services", body, ok); c != 403 {
 		t.Fatalf("editing off: %d", c)
+	}
+	if c := do("POST", "/api/services/c/restart", "", evil); c != 403 {
+		t.Fatalf("action with a foreign host, editing off: %d", c)
 	}
 }
 

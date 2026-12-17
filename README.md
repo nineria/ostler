@@ -159,9 +159,14 @@ run the buttons you configured. So:
   anyone who can reach the port can run any command as you, so turn it on for a VPN address only if you
   trust everything on that VPN, or keep `OSTLER_EDIT=0` there.
 - Actions need an `X-Ostler: 1` header, which a web page open in your browser cannot send to another
-  origin, so a malicious page can't press buttons through your browser. The editing routes also check the
-  `Host` header against the bind addresses (and `OSTLER_HOSTS`) and refuse a foreign `Origin`, which stops
-  DNS rebinding.
+  origin. To stop DNS rebinding, every route (actions, logs and editing) also checks the `Host` header
+  against the bind addresses and `OSTLER_HOSTS` and refuses a foreign `Origin`. That check is always on
+  for the editing routes; for the other routes it is on when Ostler listens on this machine alone, or when
+  `OSTLER_HOSTS` is set. Listening on a LAN or VPN address without `OSTLER_HOSTS` leaves actions and logs
+  open to anyone who can reach the port, as said above.
+- Give every `process` a `port` or a `ready` URL. The services run in their own process groups, so if Ostler
+  is killed hard they keep running; a service with a `port` is then shown as blocked, but one without it
+  would be started a second time.
 - There is no TLS. Use a VPN, or put it behind a reverse proxy that adds TLS and a login.
 
 Treat `ostler.json` like a shell script, because it is one, and the page can now edit it.
