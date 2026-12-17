@@ -174,6 +174,7 @@ func (c *Checker) runCheck() {
 		state = "ok"
 	}
 	c.mu.Lock()
+	downFor := time.Since(c.since).Round(time.Second)
 	changed := c.state != state
 	if state == "failing" {
 		c.fails++
@@ -198,9 +199,11 @@ func (c *Checker) runCheck() {
 		}
 	case changed || first:
 		if state == "ok" {
-			c.log.Note("up")
+			c.log.Note("up (was down %s)", downFor)
 		} else {
-			c.log.Note("not responding")
+			// why, not just that: the exit status and the check's last output line
+			_, werr := os.Stat(c.dir)
+			c.log.Note("not responding: %v: %s (dir %s, stat: %v)", err, detail, c.dir, werr)
 		}
 	}
 	if state == "ok" && c.svc.Heartbeat != nil && c.svc.Heartbeat.URL != "" {

@@ -10,7 +10,6 @@ Run, watch and restart your dev servers from one page, on your PC or your phone.
 
 One Go binary · about 17 MB of memory · no Kubernetes, no accounts
 
-[![CI](https://github.com/nineria/ostler/actions/workflows/ci.yml/badge.svg)](https://github.com/nineria/ostler/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-b9461a.svg)](LICENSE)
 
 <picture>
@@ -207,9 +206,8 @@ OSTLER_UI=web/dist ./ostler          # serve the page from disk, then rebuild it
 cd web && pnpm run build
 ```
 
-Open pull requests against `develop`. When CI passes and there is no conflict, your own PR is squash-merged
-and its branch deleted ([`auto-merge.yml`](.github/workflows/auto-merge.yml)). `develop` reaches `main` by a pull request
-merged by hand.
+Open pull requests against `develop` and squash-merge them by hand after `make check` passes locally; there is no CI.
+`develop` reaches `main` by a pull request merged by hand.
 
 The page is React with Tailwind, TanStack Query and [ui-sdk](https://ui-sdk.dev), built with Vite+.
 
