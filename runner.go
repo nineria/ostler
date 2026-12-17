@@ -374,7 +374,11 @@ func (r *Runner) runProc() string {
 	if r.note == "Stopped by itself. Trying again." {
 		r.note = ""
 	}
+	stopped := !r.want || r.closed()
 	r.mu.Unlock()
+	if stopped { // Stop or Close came before r.cmd was set, so killProc found nothing to kill then
+		r.killProc()
+	}
 	r.log.Note("started (pid %d)", cmd.Process.Pid)
 
 	err := cmd.Wait()
@@ -455,10 +459,12 @@ func (r *Runner) probeLoop() {
 	}
 }
 
+// ignoredDirs are skipped at any depth. rootOnlyDirs only directly under a watch root, because deeper down
+// names like data or logs are often source folders.
 var ignoredDirs = map[string]bool{
-	"node_modules": true, ".git": true, "dist": true, "target": true, ".next": true,
-	".run": true, "logs": true, "data": true, "tmp": true,
+	"node_modules": true, ".git": true, "dist": true, "target": true, ".next": true, ".run": true,
 }
+var rootOnlyDirs = map[string]bool{"logs": true, "data": true, "tmp": true}
 
 // fingerprint summarises the watched files. Polling avoids the file descriptor per file that kqueue
 // watching costs, which node_modules would exhaust.
@@ -469,7 +475,7 @@ func fingerprint(paths []string) (n int, newest int64, size int64) {
 				return nil
 			}
 			if d.IsDir() {
-				if path != p && ignoredDirs[d.Name()] {
+				if path != p && (ignoredDirs[d.Name()] || (filepath.Dir(path) == p && rootOnlyDirs[d.Name()])) {
 					return filepath.SkipDir
 				}
 				return nil
@@ -591,6 +597,7 @@ func (r *Runner) RunButton(id string) (string, error) {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "sh", "-c", b.Cmd)
 	cmd.Dir, cmd.Env = r.dir, r.env
+	cmd.WaitDelay = 2 * time.Second // a child that outlives the killed shell must not hold us past the timeout
 	raw, err := cmd.CombinedOutput()
 	out := string(raw)
 	for _, line := range strings.Split(strings.TrimRight(out, "\n"), "\n") {

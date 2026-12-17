@@ -79,12 +79,21 @@ func (e *editor) write(services []Service) error {
 	if fi, err := os.Stat(e.path); err == nil {
 		mode = fi.Mode().Perm()
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(e.path), ".ostler-*.json")
+	if err := writeFileAtomic(e.path, buf.Bytes(), mode); err != nil {
+		return err
+	}
+	e.stamp()
+	return nil
+}
+
+// writeFileAtomic writes next to path and renames over it, so a reader never sees half a file.
+func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".ostler-*.json")
 	if err != nil {
 		return err
 	}
 	defer os.Remove(tmp.Name())
-	if _, err := tmp.Write(buf.Bytes()); err != nil {
+	if _, err := tmp.Write(data); err != nil {
 		tmp.Close()
 		return err
 	}
@@ -95,11 +104,7 @@ func (e *editor) write(services []Service) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	if err := os.Rename(tmp.Name(), e.path); err != nil {
-		return err
-	}
-	e.stamp()
-	return nil
+	return os.Rename(tmp.Name(), path)
 }
 
 // spawn creates and starts the runner or checker for a service. A kept log carries the history over.
@@ -359,19 +364,15 @@ func (h *Hub) writeErr(err error) error {
 
 // ---- request checks ----
 
-// allowedRequest reports whether a request may use the editing routes: the page's own header, a Host the
-// hub knows, and no foreign Origin. The Host check is what stops DNS rebinding, where a hostile page is
-// "same origin" with the hub and could otherwise send the header.
-func (h *Hub) allowedRequest(r *http.Request) bool {
-	if r.Header.Get("X-Ostler") != "1" {
-		return false
-	}
+// hostOK reports whether a request has a Host the hub knows and no foreign Origin. The Host check is what
+// stops DNS rebinding, where a hostile page is "same origin" with the hub and could otherwise send the header.
+func hostOK(hosts map[string]bool, r *http.Request) bool {
 	host := strings.ToLower(r.Host)
 	if hn, _, err := net.SplitHostPort(host); err == nil {
 		host = hn
 	}
 	host = strings.Trim(host, "[]")
-	if !h.edit.hosts[host] {
+	if !hosts[host] {
 		return false
 	}
 	if origin := r.Header.Get("Origin"); origin != "" {
@@ -381,6 +382,11 @@ func (h *Hub) allowedRequest(r *http.Request) bool {
 		}
 	}
 	return true
+}
+
+// allowedRequest reports whether a request may use the editing routes: the page's own header and hostOK.
+func (h *Hub) allowedRequest(r *http.Request) bool {
+	return r.Header.Get("X-Ostler") == "1" && hostOK(h.edit.hosts, r)
 }
 
 func (h *Hub) editRoute(next http.HandlerFunc) http.HandlerFunc {
