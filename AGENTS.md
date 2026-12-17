@@ -19,6 +19,5 @@ Before using ui-sdk, follow the ui-sdk skill if it's installed, and read
 `web/node_modules/@ui-sdk/react/docs/llms.txt`. To build a new component, also search
 `web/node_modules/@ui-sdk/react/docs/core.md` by heading, and read `rendering.md` next to it.
 
-Branches: open pull requests against `develop`, run `make check` locally first (there is no CI); a PR with no conflict squash-merges itself
-(`.github/workflows/auto-merge.yml`);
+Branches: open pull requests against `develop`, run `make check` locally first (there is no CI); nothing merges itself: react 👍 on the Telegram "PR opened" message to squash-merge;
 `develop` reaches `main` by a pull request merged by hand.
