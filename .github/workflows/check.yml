@@ -32,6 +32,7 @@ jobs:
         with:
           node-version: 26
       - run: npm install -g pnpm@11.15.1
+      - run: which lsof python3 # the port tests skip themselves without these
       - run: make build
       - run: make check
       - name: Start Ostler and a service
