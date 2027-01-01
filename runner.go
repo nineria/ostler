@@ -258,6 +258,7 @@ func (r *Runner) supervise() {
 		}
 		// An exit with code 0 is a failure too: a service that quits on its own is not "up".
 		r.log.Note("exited (%s) after %s; trying again in %s", code, ranFor.Round(time.Second), backoff)
+		allTasks.Add(r.svc.ID, "Stopped by itself", "ostler", errors.New(code))
 		r.setState("backoff", "Stopped by itself. Trying again.")
 		r.mu.Lock()
 		r.skipBuild = true
@@ -317,7 +318,13 @@ func (r *Runner) runBuild() bool {
 	defer cancel()
 	started := time.Now()
 	r.log.ResetCounts()
+	done := allTasks.Start(r.svc.ID, "Build", "ostler")
 	ok := r.build1(ctx)
+	if ok {
+		done(nil)
+	} else {
+		done(errors.New("build failed, see the log"))
+	}
 	r.mu.Lock()
 	r.build = &BuildView{OK: ok, At: time.Now().Unix(), Ms: time.Since(started).Milliseconds()}
 	r.mu.Unlock()
@@ -534,6 +541,7 @@ func (r *Runner) watchLoop() {
 		r.mu.Unlock()
 		if want {
 			r.log.Note("files changed")
+			allTasks.Add(r.svc.ID, "Restart after a file change", "ostler", nil)
 			go r.rebuildAndRestart()
 		}
 	}
@@ -555,7 +563,7 @@ func (r *Runner) View() View {
 		ID: r.svc.ID, Name: r.svc.Name, Group: r.svc.Group, Kind: r.svc.Kind, Desc: r.svc.Desc,
 		State: state, Ready: r.ready, Note: r.note, Since: r.since.Unix(), Restarts: r.restarts,
 		Want: r.want, Pid: pid, Disabled: r.disabled, Errors: errs, Warnings: warns, Build: r.build, Blocker: r.blocker,
-		Buttons: viewButtons(r.svc.Buttons), Links: viewLinks(r.svc.Links),
+		Buttons: viewButtons(r.svc.Buttons), Links: viewLinks(r.svc.Links), Docker: inDocker.MatchString(r.svc.Run),
 	}
 }
 

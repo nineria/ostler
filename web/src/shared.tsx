@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createConfirm } from "@ui-sdk/react/alert-dialog";
 import { createToaster } from "@ui-sdk/react/toast";
 import { createContext, useContext } from "react";
-import { getMeta, getServices, post, type Tone } from "./api";
+import { getMeta, getServices, getTasks, post, type Service, type Tone } from "./api";
 
 export const toast = createToaster();
 export const confirm = createConfirm<{
@@ -69,6 +69,11 @@ export function useServices() {
   });
 }
 
+/** What was done to the services, newest first. */
+export function useTasks() {
+  return useQuery({ queryKey: ["tasks"], queryFn: getTasks, refetchInterval: 3000 });
+}
+
 /** Whether Ostler lets this page add, change and delete services. */
 export function useMeta() {
   return useQuery({ queryKey: ["meta"], queryFn: getMeta, staleTime: Infinity });
@@ -101,18 +106,64 @@ export function useAct() {
     onSettled: async () => {
       await new Promise((r) => setTimeout(r, 400));
       await client.invalidateQueries({ queryKey: ["services"] });
+      await client.invalidateQueries({ queryKey: ["tasks"] });
     },
   });
   return mutation.mutateAsync;
 }
 
-export type Route = { kind: "home" } | { kind: "logs" } | { kind: "service"; id: string };
+export type Bulk = "start" | "stop" | "restart";
+
+/** The services a bulk action would change. */
+export const bulkTargets = (services: Service[], what: Bulk) =>
+  services.filter((s) => s.kind === "process" && !s.disabled && s.want === (what !== "start"));
+
+const BULK = {
+  start: { label: "Start", done: "starting" },
+  stop: { label: "Stop", done: "stopped" },
+  restart: { label: "Restart", done: "restarting" },
+};
+
+/** Starts, stops or restarts several services. Stopping or restarting more than one asks first. */
+export function useBulk() {
+  const client = useQueryClient();
+  return async (services: Service[], what: Bulk) => {
+    const list = bulkTargets(services, what);
+    if (list.length === 0) return;
+    const { label, done } = BULK[what];
+    const count = `${list.length} service${list.length === 1 ? "" : "s"}`;
+    if (what !== "start" && list.length > 1) {
+      const yes = await confirm({
+        title: `${label} ${count}?`,
+        message: list.map((s) => s.name).join(", "),
+        label: `${label} ${list.length}`,
+        agent: `${label}s ${count}`,
+      });
+      if (!yes) return;
+    }
+    const results = await Promise.all(list.map((s) => post(`services/${s.id}/${what}`)));
+    const failed = list.filter((_, i) => !results[i].ok).map((s) => s.name);
+    if (failed.length) toast(`${label} didn't work for ${failed.join(", ")}`);
+    else toast(`${count} ${done}`);
+    await new Promise((r) => setTimeout(r, 400));
+    await client.invalidateQueries();
+  };
+}
+
+export const SERVICE_TABS = ["summary", "log", "activity", "settings"] as const;
+export type ServiceTab = (typeof SERVICE_TABS)[number];
+export type Page = "overview" | "services" | "activity" | "logs";
+export type Route = { kind: Page } | { kind: "service"; id: string; tab: ServiceTab };
+
+export const serviceHref = (id: string, tab: ServiceTab = "summary") =>
+  `#/s/${id}${tab === "summary" ? "" : `/${tab}`}`;
 
 function readRoute(): Route {
-  const [, a, b] = location.hash.split("/");
-  if (a === "s" && b) return { kind: "service", id: b };
-  if (a === "logs") return { kind: "logs" };
-  return { kind: "home" };
+  const [, a, b, c] = location.hash.split("/");
+  if (a === "s" && b)
+    return { kind: "service", id: b, tab: SERVICE_TABS.find((t) => t === c) ?? "summary" };
+  if (a === "logs" || a === "activity" || a === "services") return { kind: a };
+  return { kind: "overview" };
 }
 
 export function useRoute(): [Route, (hash: string) => void] {

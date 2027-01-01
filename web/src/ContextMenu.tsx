@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import type { Service } from "./api";
 import { useServiceActions } from "./ServiceActions";
-import { useEditor, useMeta } from "./shared";
+import { bulkTargets, useBulk, useEditor, useMeta } from "./shared";
 
-type Open = { x: number; y: number; id: string | null };
+type Open = { x: number; y: number; id: string | null; group: string | null };
 
 type Item = { label: string; bad?: boolean; run: () => void };
 
@@ -25,7 +25,13 @@ export function ContextMenu({ services }: { services: Service[] }) {
       if (wantsNativeMenu(e.target)) return;
       e.preventDefault();
       const el = (e.target as Element).closest<HTMLElement>("[data-service]");
-      setOpen({ x: e.clientX, y: e.clientY, id: el?.dataset.service ?? null });
+      const group = (e.target as Element).closest<HTMLElement>("[data-services]");
+      setOpen({
+        x: e.clientX,
+        y: e.clientY,
+        id: el?.dataset.service ?? null,
+        group: group?.dataset.services ?? null,
+      });
     };
     document.addEventListener("contextmenu", onMenu);
     return () => document.removeEventListener("contextmenu", onMenu);
@@ -36,8 +42,28 @@ export function ContextMenu({ services }: { services: Service[] }) {
   const close = () => setOpen(null);
   return s ? (
     <ForService key={s.id} s={s} at={open} close={close} />
+  ) : open.group !== null ? (
+    <ForGroup
+      at={open}
+      close={close}
+      services={services.filter((x) => open.group!.split(" ").includes(x.id))}
+    />
   ) : (
     <ForPage at={open} close={close} />
+  );
+}
+
+function ForGroup({ services, at, close }: { services: Service[]; at: Open; close: () => void }) {
+  const bulk = useBulk();
+  const items = (["start", "restart", "stop"] as const).flatMap((what) => {
+    const n = bulkTargets(services, what).length;
+    const label = { start: "Start", restart: "Restart", stop: "Stop" }[what];
+    return n ? [{ label: `${label} ${n}`, run: () => void bulk(services, what) }] : [];
+  });
+  return items.length ? (
+    <Popup at={at} close={close} items={items} title="This group" />
+  ) : (
+    <ForPage at={at} close={close} />
   );
 }
 

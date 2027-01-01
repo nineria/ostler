@@ -45,7 +45,7 @@
   --control: 48px;
   --control-text: 17px;
   --radius-control: 10px;
-  --radius-card: 14px;
+  --radius-card: 16px;
   --control-radius: var(--radius-control);
 }
 @media (min-width: 1024px) {
@@ -91,13 +91,14 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-:where(button, a, input, [role="row"]):focus-visible {
+:where(button, a, input, [role="row"], [role="img"]):focus-visible {
   outline: 2px solid var(--color-focus);
   outline-offset: 2px;
 }
 
 /* ui-sdk parts that need page-level shaping (utilities can't reach their inner structure). */
 [data-slot="tabs-panel"] {
+  font-size: inherit;
   margin: 0;
   padding: 0;
 }
@@ -291,4 +292,221 @@ body {
 }
 [data-slot="dialog-content"] legend {
   grid-column: 1 / -1;
+}
+
+.card {
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card);
+  background: var(--color-card);
+}
+.section-title {
+  margin: 0 0 12px;
+  font-size: 1.15em;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+/* Sidebar: pages and services share one row shape. */
+.nav-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  padding-inline: 10px;
+  border-radius: var(--radius-control);
+  color: var(--color-label);
+  font-size: 16px;
+  font-weight: 500;
+  text-decoration: none;
+}
+.nav-item:hover {
+  background: var(--color-muted);
+}
+.nav-item[aria-current="page"] {
+  background: color-mix(in oklab, var(--color-accent) 14%, transparent);
+  font-weight: 650;
+}
+.nav-item > svg {
+  color: var(--color-label-2);
+}
+.nav-item[aria-current="page"] > svg {
+  color: var(--color-accent);
+}
+.tab-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  height: var(--tabbar);
+  color: var(--color-label-2);
+  font-size: 11px;
+  font-weight: 600;
+  text-decoration: none;
+}
+.tab-item[aria-current="page"] {
+  color: var(--color-accent);
+}
+.tree-group {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  height: 44px;
+  padding-inline: 10px;
+  border: 0;
+  background: transparent;
+  color: var(--color-label-2);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.tree-group::after {
+  margin-left: auto;
+}
+.icon-btn {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--color-label-2);
+  cursor: pointer;
+}
+.icon-btn:hover {
+  background: var(--color-muted);
+  color: var(--color-accent);
+}
+
+.page-tabs {
+  display: flex;
+  gap: 20px;
+  width: 100%;
+  height: auto;
+  margin-bottom: 20px;
+  padding: 0;
+  overflow-x: auto;
+  border: 0;
+  border-bottom: 1px solid var(--color-line);
+  border-radius: 0;
+  background: transparent;
+}
+.page-tabs [data-slot="tabs-tab"] {
+  flex: none;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--color-label-2);
+  font-size: inherit;
+  font-weight: 550;
+}
+.page-tabs [data-slot="tabs-tab"]:hover {
+  color: var(--color-label);
+}
+.page-tabs [data-slot="tabs-tab"][data-selected] {
+  box-shadow: none;
+  border-bottom-color: var(--color-accent);
+  color: var(--color-label);
+}
+
+table.services {
+  width: 100%;
+  border-collapse: collapse;
+}
+table.services :is(th, td) {
+  height: 44px;
+  padding: 0 12px;
+  border-top: 1px solid var(--color-line);
+}
+table.services :is(th, td):is(:first-child) {
+  padding-inline: 16px 4px;
+}
+table.services :is(th, td):is(:last-child) {
+  padding-right: 16px;
+}
+table.services thead th {
+  height: 36px;
+  border-top: 0;
+  color: var(--color-label-2);
+  font-size: 12px;
+  font-weight: 550;
+  text-align: left;
+}
+table.services thead th.text-right {
+  text-align: right;
+}
+table.services th button {
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+table.services th button:hover {
+  color: var(--color-label);
+}
+table.services tbody tr:hover {
+  background: var(--color-muted);
+}
+table.services td a {
+  text-decoration: none;
+}
+table.services td a:hover {
+  text-decoration: underline;
+}
+[data-slot="checkbox"] {
+  position: relative;
+  border-color: var(--color-label-2);
+  border-radius: 4px;
+}
+/* A 16px box is hard to hit, so the area around it counts too. */
+[data-slot="checkbox"]::after {
+  position: absolute;
+  inset: -12px;
+  content: "";
+}
+
+.disk[data-full] [data-slot="meter-indicator"] {
+  background: var(--color-bad);
+}
+.disk [data-slot="meter-label"] {
+  font-size: inherit;
+}
+.disk [data-slot="meter-track"] {
+  background: color-mix(in oklab, var(--color-accent) 16%, transparent);
+}
+
+@media (min-width: 1024px) {
+  body {
+    font-size: 14px;
+  }
+  .nav-item {
+    min-height: 32px;
+    font-size: 14px;
+  }
+  .tree-group,
+  .icon-btn {
+    height: 30px;
+  }
+  .icon-btn {
+    width: 30px;
+  }
+  .page-tabs [data-slot="tabs-tab"] {
+    height: 36px;
+  }
+}
+@media (max-width: 1023px) {
+  body {
+    font-size: 16px;
+  }
 }

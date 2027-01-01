@@ -96,7 +96,7 @@ func main() {
 	disabled := loadDisabled(statePath)
 	binds := strings.Split(envOr("BIND", "127.0.0.1"), ",")
 
-	hub := &Hub{items: map[string]item{}}
+	hub := &Hub{items: map[string]item{}, usage: newUsage()}
 	hub.onChange = func() { saveDisabled(statePath, hub) }
 	// Editing from the page lets a request set a command, so it is on by default only when nothing but
 	// this machine can reach the hub. OSTLER_EDIT=1 or 0 overrides that.
@@ -137,6 +137,7 @@ func main() {
 		log.Fatalf("OSTLER_PORT: %v", err)
 	}
 	hub.urls = accessURLs(binds, port)
+	go hub.sampleLoop()
 	serve("hub", binds, port, hub.routes(ui))
 	log.Printf("open Ostler in your browser: %s", strings.Join(hub.urls, "  or  "))
 
