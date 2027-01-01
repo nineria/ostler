@@ -86,7 +86,12 @@ export function Activity({
       {tasks.map((t) => {
         const s = services.find((x) => x.id === t.service);
         return (
-          <Item key={t.id} t={t} name={only ? undefined : (s?.name ?? t.service)} known={!!s} />
+          <Item
+            key={t.id}
+            t={t}
+            name={only || !t.service ? undefined : (s?.name ?? t.service)}
+            known={!!s}
+          />
         );
       })}
     </ol>

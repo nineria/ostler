@@ -52,10 +52,14 @@ type LogBuf struct {
 	warns  int
 	total  int // lines ever pushed; the oldest kept line is number total-len(lines)
 	since  int // lines numbered below this came before the last reset and are not counted
+
+	saved     int  // lines numbered below this are in the file
+	fileLines int  // lines in the file, which keeps some that left the buffer
+	whole     bool // the file doesn't match and has to be written whole
 }
 
 func newLogBuf(id string, parent *LogBuf) *LogBuf {
-	return &LogBuf{id: id, max: maxLogLines, parent: parent, subs: map[chan Line]struct{}{}}
+	return &LogBuf{id: id, max: maxLogLines, parent: parent, subs: map[chan Line]struct{}{}, whole: true}
 }
 
 // allLogs is the combined log of every service.
@@ -139,7 +143,39 @@ func (l *LogBuf) Snapshot() []Line {
 // Clear empties the log and the counts, like Tilt's Clear button.
 func (l *LogBuf) Clear() {
 	l.mu.Lock()
-	l.lines, l.errs, l.warns, l.since = nil, 0, 0, l.total
+	l.lines, l.errs, l.warns, l.since, l.whole = nil, 0, 0, l.total, true
+	l.mu.Unlock()
+}
+
+// restore puts saved lines in front of a log. They count as errors or warnings no more.
+func (l *LogBuf) restore(lines []Line, fileLines int, damaged bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if len(lines) > l.max {
+		lines = lines[len(lines)-l.max:]
+	}
+	l.lines, l.total, l.since, l.saved = append([]Line(nil), lines...), len(lines), len(lines), len(lines)
+	l.fileLines, l.whole = fileLines, damaged
+}
+
+// unsaved returns the lines the file lacks and marks them as saved, or every line when it has to be
+// written whole. Call saveFailed if writing them fails.
+func (l *LogBuf) unsaved() (lines []Line, whole bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	first := l.total - len(l.lines)
+	lines = l.lines[max(l.saved-first, 0):]
+	if whole = l.whole || l.fileLines+len(lines) > 2*l.max; whole {
+		lines, l.fileLines = l.lines, 0
+	}
+	l.saved, l.whole = l.total, false
+	l.fileLines += len(lines)
+	return append([]Line(nil), lines...), whole
+}
+
+func (l *LogBuf) saveFailed() {
+	l.mu.Lock()
+	l.whole = true
 	l.mu.Unlock()
 }
 

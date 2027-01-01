@@ -105,6 +105,8 @@ type Hub struct {
 	usage *Usage
 	// auth is nil when there is no login.
 	auth *Auth
+	// store is nil when the history is kept in memory only.
+	store *Store
 }
 
 // streamLogs sends a log's lines as server-sent events until the reader goes away.

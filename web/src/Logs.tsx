@@ -24,11 +24,23 @@ function useLogStream(url: string, cap: number) {
     const es = new EventSource(url);
     let pending: Line[] = [];
     let first = true;
+    // Every connection starts with the whole log, so after a reconnect it replaces what is shown.
+    let fresh = true;
+    es.onopen = () => {
+      pending = [];
+      fresh = true;
+    };
     const flush = setInterval(() => {
       if (pending.length === 0 && !first) return;
       const batch = pending;
       pending = [];
       first = false;
+      if (fresh) {
+        fresh = false;
+        setReceived(batch.length);
+        setLines(batch.slice(-cap));
+        return;
+      }
       setReceived((n) => n + batch.length);
       setLines((prev) => [...(prev ?? []), ...batch].slice(-cap));
     }, 400);
@@ -68,6 +80,8 @@ function toRegExp(text: string): { re: RegExp | null; invalid: boolean } {
 }
 
 const clock = (t: number) => new Date(t).toLocaleTimeString([], { hour12: false });
+const day = (t: number) =>
+  new Date(t).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
 const clockMs = (t: number) => `${clock(t)}.${String(t % 1000).padStart(3, "0")}`;
 
 // A service's own date stamp repeats the time column, so it is dropped from the message.
@@ -112,6 +126,15 @@ function NewDivider() {
       <span className="absolute -top-2 right-3 rounded-sm bg-bad px-1.5 text-[10px] leading-4 font-bold tracking-wide text-white uppercase">
         New
       </span>
+    </div>
+  );
+}
+
+/** The history can span days, and the rows only show the time. */
+function DayDivider({ t }: { t: number }) {
+  return (
+    <div role="separator" aria-label={day(t)} className="px-3 pt-3 pb-1 font-sans text-label-2">
+      {day(t)}
     </div>
   );
 }
@@ -167,7 +190,7 @@ const Row = memo(function Row({
       {open && (
         <div className="mt-1 mb-1.5 rounded-(--radius-control) bg-bg px-2.5 py-2 text-[12px] text-label-2">
           <div>
-            {clockMs(l.t)} · {l.s}
+            {day(l.t)}, {clockMs(l.t)} · {l.s}
             {service ? ` · ${service}` : ""} · {l.l}
           </div>
           <div className="mt-1 break-words whitespace-pre-wrap text-label">{l.m}</div>
@@ -248,7 +271,7 @@ export function LogView({
 
   const plain = () =>
     shown
-      .map(({ l }) => `${clock(l.t)} ${l.n ? `[${names?.[l.n] ?? l.n}] ` : ""}${l.m}`)
+      .map(({ l }) => `${day(l.t)} ${clock(l.t)} ${l.n ? `[${names?.[l.n] ?? l.n}] ` : ""}${l.m}`)
       .join("\n");
 
   return (
@@ -355,8 +378,9 @@ export function LogView({
               {lines.length === 0 ? "Nothing logged yet." : "No lines match the filter."}
             </p>
           ) : (
-            shown.map(({ l, seq }) => (
+            shown.map(({ l, seq }, i) => (
               <Fragment key={`${l.t}-${seq}`}>
+                {day(l.t) !== day(shown[i - 1]?.l.t ?? Date.now()) && <DayDivider t={l.t} />}
                 {seq === dividerAt && <NewDivider />}
                 <Row
                   l={l}

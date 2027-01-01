@@ -130,9 +130,35 @@ func main() {
 		hosts = append(hosts, strings.Trim(strings.TrimSpace(b), "[]"))
 	}
 	hub.edit = newEditor(cfgPath, cfg, env, autostart, hosts)
+	// OSTLER_HISTORY=0 keeps logs, activity and usage in memory, for logs that must not reach the disk.
+	if dir := envOr("HISTORY", filepath.Join(configDir(), "history")); dir != "0" {
+		if hub.store, err = newStore(expandHome(dir)); err != nil {
+			log.Printf("history: %v; keeping it in memory", err)
+			hub.store = nil
+		}
+	}
+	if hub.store != nil {
+		hub.store.loadLog(allLogs, hub.store.allPath())
+		var tasks []Task
+		if readJSON(hub.store.tasksPath(), &tasks) {
+			allTasks.restore(tasks)
+		}
+		var used savedUsage
+		if readJSON(hub.store.usagePath(), &used) {
+			hub.usage.restore(used)
+		}
+	}
+	allTasks.Add("", "Ostler started", "ostler", nil)
 	for _, s := range cfg.Services {
+		buf := newLogBuf(s.ID, allLogs)
+		if hub.store != nil {
+			hub.store.loadLog(buf, hub.store.logPath(s.ID))
+		}
 		hub.order = append(hub.order, s.ID)
-		hub.items[s.ID] = hub.edit.spawn(s, nil, disabled[s.ID], autostart)
+		hub.items[s.ID] = hub.edit.spawn(s, buf, disabled[s.ID], autostart)
+	}
+	if hub.store != nil {
+		go hub.store.loop(hub)
 	}
 	if loopbackOnly(binds) || getEnv("HOSTS") != "" {
 		hub.strictHosts = hub.edit.hosts // shared on purpose: every route then accepts the same Host names
@@ -195,12 +221,14 @@ func main() {
 	for _, r := range runners {
 		r.Stop()
 	}
+	hub.store.save(hub, true) // now, in case we are killed while waiting; the last lines follow below
 	deadline := time.Now().Add(12 * time.Second)
 	for _, r := range runners {
 		for time.Now().Before(deadline) && r.View().Pid != 0 {
 			time.Sleep(100 * time.Millisecond)
 		}
 	}
+	hub.store.save(hub, true)
 }
 
 type savedState struct {
