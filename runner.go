@@ -3,11 +3,13 @@ package main
 import (
 	"bufio"
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -36,6 +38,7 @@ type Runner struct {
 	exited     chan struct{}
 	wake       chan struct{}
 	buildMu    sync.Mutex
+	runBtn     sync.Mutex
 	disabled   bool
 	build      *BuildView // the last build, if there has been one
 	blocker    *Blocker   // set while another process holds the service's port
@@ -255,6 +258,7 @@ func (r *Runner) supervise() {
 		}
 		// An exit with code 0 is a failure too: a service that quits on its own is not "up".
 		r.log.Note("exited (%s) after %s; trying again in %s", code, ranFor.Round(time.Second), backoff)
+		allTasks.Add(r.svc.ID, "Stopped by itself", "ostler", errors.New(code))
 		r.setState("backoff", "Stopped by itself. Trying again.")
 		r.mu.Lock()
 		r.skipBuild = true
@@ -314,7 +318,13 @@ func (r *Runner) runBuild() bool {
 	defer cancel()
 	started := time.Now()
 	r.log.ResetCounts()
+	done := allTasks.Start(r.svc.ID, "Build", "ostler")
 	ok := r.build1(ctx)
+	if ok {
+		done(nil)
+	} else {
+		done(errors.New("build failed, see the log"))
+	}
 	r.mu.Lock()
 	r.build = &BuildView{OK: ok, At: time.Now().Unix(), Ms: time.Since(started).Milliseconds()}
 	r.mu.Unlock()
@@ -371,7 +381,11 @@ func (r *Runner) runProc() string {
 	if r.note == "Stopped by itself. Trying again." {
 		r.note = ""
 	}
+	stopped := !r.want || r.closed()
 	r.mu.Unlock()
+	if stopped { // Stop or Close came before r.cmd was set, so killProc found nothing to kill then
+		r.killProc()
+	}
 	r.log.Note("started (pid %d)", cmd.Process.Pid)
 
 	err := cmd.Wait()
@@ -452,10 +466,12 @@ func (r *Runner) probeLoop() {
 	}
 }
 
+// ignoredDirs are skipped at any depth. rootOnlyDirs only directly under a watch root, because deeper down
+// names like data or logs are often source folders.
 var ignoredDirs = map[string]bool{
-	"node_modules": true, ".git": true, "dist": true, "target": true, ".next": true,
-	".run": true, "logs": true, "data": true, "tmp": true,
+	"node_modules": true, ".git": true, "dist": true, "target": true, ".next": true, ".run": true,
 }
+var rootOnlyDirs = map[string]bool{"logs": true, "data": true, "tmp": true}
 
 // fingerprint summarises the watched files. Polling avoids the file descriptor per file that kqueue
 // watching costs, which node_modules would exhaust.
@@ -466,7 +482,7 @@ func fingerprint(paths []string) (n int, newest int64, size int64) {
 				return nil
 			}
 			if d.IsDir() {
-				if path != p && ignoredDirs[d.Name()] {
+				if path != p && (ignoredDirs[d.Name()] || (filepath.Dir(path) == p && rootOnlyDirs[d.Name()])) {
 					return filepath.SkipDir
 				}
 				return nil
@@ -525,6 +541,7 @@ func (r *Runner) watchLoop() {
 		r.mu.Unlock()
 		if want {
 			r.log.Note("files changed")
+			allTasks.Add(r.svc.ID, "Restart after a file change", "ostler", nil)
 			go r.rebuildAndRestart()
 		}
 	}
@@ -546,7 +563,7 @@ func (r *Runner) View() View {
 		ID: r.svc.ID, Name: r.svc.Name, Group: r.svc.Group, Kind: r.svc.Kind, Desc: r.svc.Desc,
 		State: state, Ready: r.ready, Note: r.note, Since: r.since.Unix(), Restarts: r.restarts,
 		Want: r.want, Pid: pid, Disabled: r.disabled, Errors: errs, Warnings: warns, Build: r.build, Blocker: r.blocker,
-		Buttons: viewButtons(r.svc.Buttons), Links: viewLinks(r.svc.Links),
+		Buttons: viewButtons(r.svc.Buttons), Links: viewLinks(r.svc.Links), Docker: inDocker.MatchString(r.svc.Run),
 	}
 }
 
@@ -567,3 +584,39 @@ func viewButtons(bs []Button) []ButtonView {
 }
 
 func (r *Runner) Logs() *LogBuf { return r.log }
+
+// RunButton runs a button's command from the config and returns its last line of output.
+func (r *Runner) RunButton(id string) (string, error) {
+	var b *Button
+	for i := range r.svc.Buttons {
+		if r.svc.Buttons[i].ID == id {
+			b = &r.svc.Buttons[i]
+		}
+	}
+	if b == nil {
+		return "", errors.New("unknown action")
+	}
+	if !r.runBtn.TryLock() {
+		return "", errBusy
+	}
+	defer r.runBtn.Unlock()
+	r.log.Note("%s", b.Label)
+	ctx, cancel := context.WithTimeout(r.ctx, 150*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "sh", "-c", b.Cmd)
+	cmd.Dir, cmd.Env = r.dir, r.env
+	cmd.WaitDelay = 2 * time.Second // a child that outlives the killed shell must not hold us past the timeout
+	raw, err := cmd.CombinedOutput()
+	out := string(raw)
+	for _, line := range strings.Split(strings.TrimRight(out, "\n"), "\n") {
+		if strings.TrimSpace(line) != "" {
+			r.log.Add("run", line)
+		}
+	}
+	if err != nil {
+		r.log.Note("%s failed: %v", b.Label, err)
+		return lastLine(out), err
+	}
+	r.log.Note("%s done", b.Label)
+	return lastLine(out), nil
+}

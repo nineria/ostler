@@ -8,17 +8,25 @@
 
 Run, watch and restart your dev servers from one page, on your PC or your phone.
 
-One Go binary · about 17 MB of memory · no Kubernetes, no accounts
+macOS and Linux · one small binary · under 20 MB of memory · no Kubernetes, no cloud account
 
-[![CI](https://github.com/nineria/ostler/actions/workflows/ci.yml/badge.svg)](https://github.com/nineria/ostler/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-b9461a.svg)](LICENSE)
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/desktop-dark.png">
-  <img src="docs/screenshots/desktop-light.png" alt="Ostler: the grouped service list in the sidebar, and the selected service with its status, actions, key facts and a live, filterable log" width="900">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/overview-dark.png">
+  <img src="docs/screenshots/overview-light.png" alt="The Overview page: one service that needs a look, a table of every service with its status, CPU and memory, and graphs of the whole machine" width="900">
 </picture>
 
-<sub>The demo services in <a href="examples/demo">examples/demo</a>, in light and dark. On a phone the same page becomes one column with a tab bar.</sub>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/log-dark.png">
+  <img src="docs/screenshots/log-light.png" alt="The page of one service, with its status, actions and a live log that can be filtered" width="72%">
+</picture>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/phone-dark.png">
+  <img src="docs/screenshots/phone-light.png" alt="The Overview page on a phone, in one column with a tab bar" width="21%">
+</picture>
+
+<sub>The demo services in <a href="examples/demo">examples/demo</a>: the overview, one service with its log, and the same page on a phone.</sub>
 
 </div>
 
@@ -42,18 +50,44 @@ dashboard to babysit. You add and edit your services in the page, or in one JSON
   heartbeat to another monitor (Uptime Kuma, healthchecks.io) when it does.
 - **Buttons.** Restart a remote service, turn something on or off, run a script. Anything risky asks first.
 - **Logs.** Per-service and combined logs with build and runtime sources, error and warning levels
-  (guessed from the text), a text or `/regex/` filter with highlighting, Follow, Clear and Copy.
+  (guessed from the text), and a text or `/regex/` filter with highlighting.
 - **Manage services in the page.** Add, edit and delete services from the browser, with a form for each
   kind. Saving writes `ostler.json` and restarts only that service. See
   [Manage services in the page](#manage-services-in-the-page).
-- **Responsive page.** A sidebar and a large log pane on a PC; a single column with a tab bar on a phone.
+- **Overview.** One page that says what needs a look, lists every service in a sortable table, and shows the
+  machine's CPU, memory and disk. Tick several services to start, restart or stop them together.
+- **Usage.** CPU and memory per service, over the last hour or day. A service that runs in Docker isn't
+  measured, because its work happens outside the processes Ostler starts.
+- **Activity.** What you did and what Ostler did by itself (builds, crashes, failed checks), with the result.
+  The same failure in a row is one entry with a count.
+- **History that survives a restart.** Logs, activity and a day of usage are saved on your machine.
+- **A password.** You choose it in the page, and each device stays signed in. Until you set one, other devices
+  can't open the page. See [Security](#security).
+- **Responsive page.** A sidebar with your services by group, kind or status on a PC; a single column with a
+  tab bar on a phone.
   Every service has a status mark with its own shape (circle, triangle, square, ring), so the state reads
   without color.
   Light and dark follow the system. Star services to pin them.
 
 ## Quick start
 
-You need Go 1.22 or newer, Node 20 or newer, and [pnpm](https://pnpm.io).
+On macOS or Linux, download it and start it:
+
+```bash
+curl -fsSL "https://github.com/nineria/ostler/releases/latest/download/ostler-$(uname -s)-$(uname -m).tar.gz" | tar xz
+cd ostler && ./ostler
+```
+
+Open <http://127.0.0.1:8090> and press **New service**. Your services are saved in
+`~/.config/ostler/ostler.json`.
+
+If you download it in a browser instead, macOS blocks it, because it isn't signed by Apple. Use the command
+above. To update, run the first line again where you ran it before, then restart Ostler; your services and password stay.
+[Each release](https://github.com/nineria/ostler/releases) also has a `checksums.txt`.
+
+### Build it yourself
+
+You need Go 1.24 or newer, Node 20 or newer, and [pnpm](https://pnpm.io).
 
 ```bash
 git clone https://github.com/nineria/ostler.git && cd ostler
@@ -62,12 +96,10 @@ cp ostler.example.json ostler.json    # then edit it for your services
 ./ostler
 ```
 
-Open <http://127.0.0.1:8090>.
-
 ### Try the demo first
 
 The demo runs three pretend services (an API, a web server and a job worker that logs a warning and an
-error) and two checks, with no setup. From the repository root:
+error) and two checks. From a clone of this repository:
 
 ```bash
 OSTLER_CONFIG=examples/demo/ostler.json ./ostler
@@ -75,7 +107,7 @@ OSTLER_CONFIG=examples/demo/ostler.json ./ostler
 
 ## Manage services in the page
 
-On a PC, open the page and press **New service**. Pick a kind (process, check or task), fill in the form
+Open the page and press **New service**. Pick a kind (process, check or task), fill in the form
 and save. Select a service and use **Edit** or **Delete** to change it.
 
 - Saving writes `ostler.json` (atomically) and restarts only that service. Its log history is kept, and a
@@ -93,7 +125,8 @@ Editing lets a request set a command, so it is **on only when Ostler listens on 
 
 You can still write `ostler.json` by hand; the page and the file edit the same thing.
 
-`ostler.json` sits next to the binary (or set `OSTLER_CONFIG`). Commands run through `sh -c`, in `root`
+Ostler uses the first `ostler.json` it finds next to the binary, in the folder you start it from, or in
+`~/.config/ostler`, where it creates an empty one if there is none. `OSTLER_CONFIG` names another file. Commands run through `sh -c`, in `root`
 joined with the service's `dir`.
 
 ```json
@@ -134,7 +167,9 @@ See [`ostler.example.json`](ostler.example.json) for a complete example.
 | `OSTLER_PROXIES` | none | `PORT=URL,...` also serves other local pages on Ostler's addresses, for example `8082=http://127.0.0.1:8081`. |
 | `OSTLER_UI` | built in | Serve the page from a folder, so you can rebuild it without restarting Ostler. |
 | `OSTLER_EDIT` | on for loopback only | `1` allows editing services from the page on any bind address, `0` turns it off. |
+| `OSTLER_AUTH` | on | `0` turns the login off, for a page behind a proxy that has its own. |
 | `OSTLER_HOSTS` | none | Extra host names the page may be opened with while editing is on, for example a VPN name. The bind addresses and `localhost` are always allowed. |
+| `OSTLER_HISTORY` | `~/.config/ostler/history` | Folder for saved logs, activity and usage. `0` keeps them in memory only. |
 | `OSTLER_STATE` | `~/.config/ostler/state.json` | Remembers which services you disabled. |
 
 ## Use it from your phone
@@ -145,25 +180,47 @@ Listen on your VPN address as well as localhost (Tailscale, NetBird, WireGuard a
 OSTLER_BIND=127.0.0.1,100.64.0.12 ./ostler
 ```
 
-Then open `http://100.64.0.12:8090` on a device on the same VPN. If the VPN name resolves to both IPv4 and
+First open <http://localhost:8090> on the computer that runs Ostler and choose a password. Until you do, the
+page stays closed.
+
+Then open `http://100.64.0.12:8090` on a device on the same VPN and sign in. If the VPN name resolves to both IPv4 and
 IPv6, add the IPv6 address to `OSTLER_BIND` too.
 
 ## Security
 
-**There is no login.** Anyone who can reach the port can restart, stop or disable your services and
-run the buttons you configured. So:
+**One password protects everything.** Whoever has it can restart, stop or disable your services and, with
+editing on, run any command as you. There are no separate users. So:
 
+- Choose it at `http://localhost:8090` on the computer that runs Ostler; no other device can set the first
+  one. Change it later under **Account**, which signs your other devices out. It is stored as a salted hash in
+  `~/.config/ostler/password.json`.
+- On a server without a browser, or if you forgot the password, run `./ostler password` there. A running
+  Ostler uses the new one at once.
+- Once a password is set, every address asks for it, `localhost` included. Without one, Ostler is open
+  to this machine if it listens on this machine alone, and refuses every request if others can reach it. A proxy on
+  the same machine makes a loopback-only Ostler reachable too. Ostler notices most proxies by the headers they
+  add, but nginx adds none by default, so set a password before you put one in front.
+- A device stays signed in for 30 days after its last use. Signing out clears that browser only; if a
+  session may have been stolen, set the password again.
+- After 5 wrong passwords an address has to wait, from 30 seconds up to 15 minutes. Behind a proxy everyone
+  shares the proxy's address, so they share the wait; devices that are signed in aren't affected.
+- Scripts can send the password instead: `Authorization: Bearer <password>`.
 - It listens on `127.0.0.1` only unless you say otherwise. Add only addresses you trust, such as a VPN
   interface. Never put it on the open internet.
+- The login doesn't cover `OSTLER_PROXIES`: those pages need a login of their own.
 - Commands come from `ostler.json`. A request can add or change one only through the editing routes, which
   are off unless Ostler listens on this machine alone (or you set `OSTLER_EDIT=1`). With editing on,
-  anyone who can reach the port can run any command as you, so turn it on for a VPN address only if you
-  trust everything on that VPN, or keep `OSTLER_EDIT=0` there.
+  anyone with the password can run any command as you. `OSTLER_EDIT=0` turns editing off.
 - Actions need an `X-Ostler: 1` header, which a web page open in your browser cannot send to another
-  origin, so a malicious page can't press buttons through your browser. The editing routes also check the
-  `Host` header against the bind addresses (and `OSTLER_HOSTS`) and refuse a foreign `Origin`, which stops
-  DNS rebinding.
-- There is no TLS. Use a VPN, or put it behind a reverse proxy that adds TLS and a login.
+  origin. To stop DNS rebinding, every route (actions, logs and editing) also checks the `Host` header
+  against the bind addresses and `OSTLER_HOSTS` and refuses a foreign `Origin`. That check is always on
+  for the editing routes; for the other routes it is on when Ostler listens on this machine alone, or when
+  `OSTLER_HOSTS` is set. The login is asked for either way.
+- Give every `process` a `port` or a `ready` URL. The services run in their own process groups, so if Ostler
+  is killed hard they keep running; a service with a `port` is then shown as blocked, but one without it
+  would be started a second time.
+- There is no TLS, so over plain `http` the password can be read on the way. Use a VPN, or put Ostler behind a
+  reverse proxy that adds TLS.
 
 Treat `ostler.json` like a shell script, because it is one, and the page can now edit it.
 
@@ -194,8 +251,13 @@ Load it with `launchctl load ~/Library/LaunchAgents/dev.ostler.plist`. Ostler ad
 - Each service runs in its own process group; stopping signals the group, then kills it after 8 seconds.
 - File watching polls the watched folders every 2 seconds instead of using one file descriptor per file,
   so large `node_modules` trees can't exhaust the limit. Changes are debounced until the files settle.
-- Each service keeps its last 2000 log lines in memory. Nothing is written to disk except the list of
-  disabled services.
+- Each service keeps its last 2000 log lines, and Ostler its last 500 activity entries and a day of usage.
+  They are saved in `~/.config/ostler/history`, readable by you only, so they outlive a restart. Logs and
+  activity are saved every 2 seconds and usage every 5 minutes, which is the most a hard crash can lose.
+  Logs can hold secrets that a service prints; `OSTLER_HISTORY=0` keeps everything in memory instead.
+- Usage comes from `ps` every 5 seconds. It adds up a service's process, its group and everything they
+  started. Memory is resident memory, so what macOS has compressed isn't counted. On Linux `ps` reports
+  CPU averaged over each process's life, so the CPU numbers there react slowly.
 - The page polls `/api/services` every 3 seconds while it is visible, and streams logs with server-sent
   events.
 
@@ -207,16 +269,17 @@ OSTLER_UI=web/dist ./ostler          # serve the page from disk, then rebuild it
 cd web && pnpm run build
 ```
 
-Open pull requests against `develop`. When CI passes and there is no conflict, your own PR is squash-merged
-and its branch deleted ([`auto-merge.yml`](.github/workflows/auto-merge.yml)). `develop` reaches `main` by a pull request
-merged by hand.
+Open pull requests against `develop` and run `make check` locally first; GitHub runs it on Linux and macOS too.
+`develop` reaches `main` by a pull request merged by hand.
+
+To publish a release, push a tag such as `v0.1.0`. GitHub builds the downloads, tests one and publishes them.
 
 The page is React with Tailwind, TanStack Query and [ui-sdk](https://ui-sdk.dev), built with Vite+.
 
 ## What it is not
 
 It has no resource dependencies or start order, no snapshots, no Kubernetes or container support, no
-authentication, and no notifications of its own. Use a monitor such as Uptime Kuma (a push monitor), fed by the
+user accounts, and no notifications of its own. Use a monitor such as Uptime Kuma (a push monitor), fed by the
 heartbeat, for alerts.
 
 ## License

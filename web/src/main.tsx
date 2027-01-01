@@ -2,10 +2,13 @@ import { Component, StrictMode, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { App } from "./App";
+import { LoginError } from "./api";
 import "./styles.css";
 
 const client = new QueryClient({
-  defaultOptions: { queries: { retry: 1, staleTime: 1000 } },
+  defaultOptions: {
+    queries: { retry: (n, error) => n < 1 && !(error instanceof LoginError), staleTime: 1000 },
+  },
 });
 
 /** A crash shows a message and a way out, never a blank page. */

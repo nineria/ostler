@@ -16,6 +16,7 @@ export type Service = {
   since: number;
   restarts: number;
   want: boolean;
+  pid?: number;
   disabled: boolean;
   errors: number;
   warnings: number;
@@ -23,6 +24,35 @@ export type Service = {
   blocker?: { port: number; pid: number; cmd: string };
   buttons: ButtonInfo[];
   links: LinkInfo[];
+  /** Runs in a container, so Ostler can't measure it. */
+  docker?: boolean;
+  use?: Sample;
+};
+
+/** CPU is a percentage: of one core for a service, of the whole machine for the host. Memory is bytes. */
+export type Sample = { t: number; cpu: number; mem: number };
+
+export type Host = {
+  name: string;
+  cpus: number;
+  cpu: number;
+  mem: number;
+  memTotal: number;
+  disk: number;
+  diskTotal: number;
+  started: number;
+};
+
+/** Something that was done to a service, by you or by Ostler. end is 0 while it runs. */
+export type Task = {
+  id: number;
+  service: string;
+  what: string;
+  by: "you" | "ostler";
+  start: number;
+  end: number;
+  error?: string;
+  count: number;
 };
 
 /** One log line: s is where it came from, l how serious it looks, n the service (combined log only). */
@@ -70,17 +100,49 @@ export function statusOf(s: Service): Status {
   }
 }
 
-export async function getServices(): Promise<Service[]> {
-  const res = await fetch("/api/services");
-  if (!res.ok) throw new Error(String(res.status));
-  return (await res.json()).services;
+/**
+ * Ostler wants a login, or has no password yet (setup). Then `here` says whether this browser may choose
+ * it, and `page` is the address on Ostler's own computer where that is possible.
+ */
+export type Locked = { login: "needed" | "setup"; here?: boolean; page?: string };
+export class LoginError extends Error {
+  constructor(readonly locked: Locked) {
+    super("Sign in first.");
+  }
 }
+
+async function get<T>(path: string): Promise<T> {
+  const res = await fetch(`/api/${path}`);
+  if (res.status === 401) {
+    const body = await res.json().catch(() => null);
+    throw new LoginError(body?.login === "setup" ? body : { login: "needed" });
+  }
+  if (!res.ok) throw new Error(String(res.status));
+  return res.json();
+}
+
+export const getServices = () => get<{ services: Service[]; host?: Host }>("services");
+export const getTasks = async () => (await get<{ tasks: Task[] }>("tasks")).tasks;
+
+export type Range = "hour" | "day";
+
+/** The usage history of a service, or of the machine without an id. */
+export const getUsage = async (range: Range, id?: string) =>
+  (
+    await get<{ samples: Sample[] }>(
+      `${id ? `services/${encodeURIComponent(id)}/` : ""}usage?range=${range}`,
+    )
+  ).samples;
 
 export type ActionResult = { ok: boolean; output?: string; error?: string };
 
-export async function post(path: string): Promise<ActionResult> {
+export async function post(path: string, json?: unknown): Promise<ActionResult> {
   try {
-    const res = await fetch(`/api/${path}`, { method: "POST", headers: { "X-Ostler": "1" } });
+    const res = await fetch(`/api/${path}`, {
+      method: "POST",
+      headers: HEADERS,
+      body: json === undefined ? undefined : JSON.stringify(json),
+    });
     const body = (await res.json().catch(() => null)) as ActionResult | null;
     if (body) return res.ok ? body : { ...body, ok: false };
     return { ok: false, error: `Ostler answered with ${res.status}.` };
@@ -111,13 +173,9 @@ export type ServiceConfig = {
   links?: { label: string; path: string }[];
 };
 
-export type Meta = { canEdit: boolean; root?: string; urls?: string[] };
+export type Meta = { canEdit: boolean; root?: string; urls?: string[]; login?: "on" | "off" | "" };
 
-export async function getMeta(): Promise<Meta> {
-  const res = await fetch("/api/meta");
-  if (!res.ok) throw new Error(String(res.status));
-  return res.json();
-}
+export const getMeta = () => get<Meta>("meta");
 
 const HEADERS = { "X-Ostler": "1", "Content-Type": "application/json" };
 
@@ -175,4 +233,22 @@ export function lampTone(s: Service): Tone {
 export function sinceText(since: number): string {
   const t = ago(since);
   return t === "just now" ? t : `for ${t}`;
+}
+
+export function bytes(n: number): string {
+  const gb = n / 1024 ** 3;
+  if (gb >= 100) return `${Math.round(gb)} GB`;
+  if (gb >= 1) return `${gb.toFixed(1)} GB`;
+  return `${Math.round(n / 1024 ** 2)} MB`;
+}
+
+export const percent = (n: number) => `${n > 0 && n < 10 ? n.toFixed(1) : Math.round(n)}%`;
+
+/** Why a service needs a look, in a few words. */
+export function reasonOf(s: Service): string {
+  const st = statusOf(s);
+  if (s.note) return s.note;
+  if (s.kind === "check" && s.state === "failing") return s.detail || "The check fails.";
+  if (st.tone === "warn" || st.tone === "bad") return st.label;
+  return `${s.errors} error${s.errors === 1 ? "" : "s"} in the log since it started`;
 }

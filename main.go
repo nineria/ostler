@@ -5,6 +5,7 @@ package main
 import (
 	"embed"
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"log"
 	"net"
@@ -16,6 +17,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -23,13 +25,7 @@ import (
 //go:embed all:web/dist
 var uiFiles embed.FS
 
-// getEnv reads OSTLER_<name>. The old DEVHUB_<name> still works, so a setup from before the rename keeps running.
-func getEnv(name string) string {
-	if v := os.Getenv("OSTLER_" + name); v != "" {
-		return v
-	}
-	return os.Getenv("DEVHUB_" + name)
-}
+func getEnv(name string) string { return os.Getenv("OSTLER_" + name) }
 
 func envOr(name, fallback string) string {
 	if v := getEnv(name); v != "" {
@@ -38,29 +34,34 @@ func envOr(name, fallback string) string {
 	return fallback
 }
 
-// configDir is ~/.config/ostler, or ~/.config/devhub while that is the only one that exists.
-func configDir() string {
-	if old := expandHome("~/.config/devhub"); !fileExists(expandHome("~/.config/ostler")) && fileExists(old) {
-		return old
-	}
-	return expandHome("~/.config/ostler")
-}
+func configDir() string { return expandHome("~/.config/ostler") }
 
-func configPath() string {
+// version is set when a release is built.
+var version = "dev"
+
+// configPath is OSTLER_CONFIG, or the first ostler.json found next to the binary, in this folder or in the
+// config folder. With none of them it creates an empty one there, to fill from the page.
+func configPath() (string, error) {
 	if p := getEnv("CONFIG"); p != "" {
-		return p
+		return p, nil
 	}
 	if exe, err := os.Executable(); err == nil {
-		for _, name := range []string{"ostler.json", "devhub.json"} {
-			if p := filepath.Join(filepath.Dir(exe), name); fileExists(p) {
-				return p
-			}
+		if p := filepath.Join(filepath.Dir(exe), "ostler.json"); fileExists(p) {
+			return p, nil
 		}
 	}
-	if fileExists("devhub.json") && !fileExists("ostler.json") {
-		return "devhub.json"
+	if fileExists("ostler.json") {
+		return "ostler.json", nil
 	}
-	return "ostler.json"
+	p := filepath.Join(configDir(), "ostler.json")
+	if fileExists(p) {
+		return p, nil
+	}
+	if err := os.MkdirAll(configDir(), 0o755); err != nil {
+		return "", err
+	}
+	log.Printf("no ostler.json found; created %s", p)
+	return p, writeFileAtomic(p, []byte("{\n  \"root\": \"~/\",\n  \"services\": []\n}\n"), 0o644)
 }
 
 func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }
@@ -88,7 +89,22 @@ func serve(name string, binds []string, port int, h http.Handler) {
 }
 
 func main() {
-	cfgPath := configPath()
+	if len(os.Args) > 1 && os.Args[1] == "password" {
+		if err := passwordCommand(passwordPath()); err != nil {
+			fmt.Fprintln(os.Stderr, "ostler:", err)
+			os.Exit(1)
+		}
+		fmt.Fprintln(os.Stderr, "Saved. Every device has to sign in with it, and a running Ostler uses it from now on.")
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "version" {
+		fmt.Println("ostler", version)
+		return
+	}
+	cfgPath, err := configPath()
+	if err != nil {
+		log.Fatalf("config: %v", err)
+	}
 	cfg, err := loadConfig(cfgPath)
 	if err != nil {
 		log.Fatalf("config: %v", err)
@@ -112,8 +128,17 @@ func main() {
 	disabled := loadDisabled(statePath)
 	binds := strings.Split(envOr("BIND", "127.0.0.1"), ",")
 
-	hub := &Hub{items: map[string]item{}}
+	hub := &Hub{items: map[string]item{}, usage: newUsage()}
 	hub.onChange = func() { saveDisabled(statePath, hub) }
+	// OSTLER_AUTH=0 is for a page that sits behind a proxy with its own login.
+	if getEnv("AUTH") == "0" {
+		log.Print("the login is off (OSTLER_AUTH=0)")
+	} else {
+		hub.auth = newAuth(passwordPath(), !loopbackOnly(binds))
+		if hub.auth.strict && !hub.auth.required() {
+			log.Print("others can reach this page and no password is set, so it stays closed until you set one")
+		}
+	}
 	// Editing from the page lets a request set a command, so it is on by default only when nothing but
 	// this machine can reach the hub. OSTLER_EDIT=1 or 0 overrides that.
 	canEdit := loopbackOnly(binds)
@@ -128,9 +153,38 @@ func main() {
 		hosts = append(hosts, strings.Trim(strings.TrimSpace(b), "[]"))
 	}
 	hub.edit = newEditor(cfgPath, cfg, env, autostart, hosts)
+	// OSTLER_HISTORY=0 keeps logs, activity and usage in memory, for logs that must not reach the disk.
+	if dir := envOr("HISTORY", filepath.Join(configDir(), "history")); dir != "0" {
+		if hub.store, err = newStore(expandHome(dir)); err != nil {
+			log.Printf("history: %v; keeping it in memory", err)
+			hub.store = nil
+		}
+	}
+	if hub.store != nil {
+		hub.store.loadLog(allLogs, hub.store.allPath())
+		var tasks []Task
+		if readJSON(hub.store.tasksPath(), &tasks) {
+			allTasks.restore(tasks)
+		}
+		var used savedUsage
+		if readJSON(hub.store.usagePath(), &used) {
+			hub.usage.restore(used)
+		}
+	}
+	allTasks.Add("", "Ostler started", "ostler", nil)
 	for _, s := range cfg.Services {
+		buf := newLogBuf(s.ID, allLogs)
+		if hub.store != nil {
+			hub.store.loadLog(buf, hub.store.logPath(s.ID))
+		}
 		hub.order = append(hub.order, s.ID)
-		hub.items[s.ID] = hub.edit.spawn(s, nil, disabled[s.ID], autostart)
+		hub.items[s.ID] = hub.edit.spawn(s, buf, disabled[s.ID], autostart)
+	}
+	if hub.store != nil {
+		go hub.store.loop(hub)
+	}
+	if loopbackOnly(binds) || getEnv("HOSTS") != "" {
+		hub.strictHosts = hub.edit.hosts // shared on purpose: every route then accepts the same Host names
 	}
 	if !canEdit { // the editor was needed to start the services; from here on the page may not use it
 		hub.edit = nil
@@ -145,8 +199,19 @@ func main() {
 	if dir := getEnv("UI"); dir != "" {
 		ui = os.DirFS(expandHome(dir))
 	}
-	port, _ := strconv.Atoi(envOr("PORT", "8090"))
+	port, err := strconv.Atoi(envOr("PORT", "8090"))
+	if err != nil {
+		log.Fatalf("OSTLER_PORT: %v", err)
+	}
 	hub.urls = accessURLs(binds, port)
+	if hub.auth != nil {
+		for _, b := range binds {
+			if b = strings.Trim(strings.TrimSpace(b), "[]"); loopbackOnly([]string{b}) || b == "0.0.0.0" || b == "::" {
+				hub.auth.page = "http://localhost:" + strconv.Itoa(port)
+			}
+		}
+	}
+	go hub.sampleLoop()
 	serve("hub", binds, port, hub.routes(ui))
 	log.Printf("open Ostler in your browser: %s", strings.Join(hub.urls, "  or  "))
 
@@ -179,12 +244,14 @@ func main() {
 	for _, r := range runners {
 		r.Stop()
 	}
+	hub.store.save(hub, true) // now, in case we are killed while waiting; the last lines follow below
 	deadline := time.Now().Add(12 * time.Second)
 	for _, r := range runners {
 		for time.Now().Before(deadline) && r.View().Pid != 0 {
 			time.Sleep(100 * time.Millisecond)
 		}
 	}
+	hub.store.save(hub, true)
 }
 
 type savedState struct {
@@ -206,7 +273,11 @@ func loadDisabled(path string) map[string]bool {
 	return out
 }
 
+var stateMu sync.Mutex // one writer at a time, so the last choice is the one saved
+
 func saveDisabled(path string, hub *Hub) {
+	stateMu.Lock()
+	defer stateMu.Unlock()
 	st := savedState{Disabled: []string{}}
 	hub.mu.RLock()
 	for _, id := range hub.order {
@@ -216,7 +287,11 @@ func saveDisabled(path string, hub *Hub) {
 	}
 	hub.mu.RUnlock()
 	raw, _ := json.MarshalIndent(st, "", "  ")
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err == nil {
-		_ = os.WriteFile(path, raw, 0o600)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		log.Printf("state: %v", err)
+		return
+	}
+	if err := writeFileAtomic(path, raw, 0o600); err != nil {
+		log.Printf("state: %v", err)
 	}
 }

@@ -79,12 +79,21 @@ func (e *editor) write(services []Service) error {
 	if fi, err := os.Stat(e.path); err == nil {
 		mode = fi.Mode().Perm()
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(e.path), ".ostler-*.json")
+	if err := writeFileAtomic(e.path, buf.Bytes(), mode); err != nil {
+		return err
+	}
+	e.stamp()
+	return nil
+}
+
+// writeFileAtomic writes next to path and renames over it, so a reader never sees half a file.
+func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".ostler-*.json")
 	if err != nil {
 		return err
 	}
 	defer os.Remove(tmp.Name())
-	if _, err := tmp.Write(buf.Bytes()); err != nil {
+	if _, err := tmp.Write(data); err != nil {
 		tmp.Close()
 		return err
 	}
@@ -95,11 +104,7 @@ func (e *editor) write(services []Service) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	if err := os.Rename(tmp.Name(), e.path); err != nil {
-		return err
-	}
-	e.stamp()
-	return nil
+	return os.Rename(tmp.Name(), path)
 }
 
 // spawn creates and starts the runner or checker for a service. A kept log carries the history over.
@@ -221,7 +226,11 @@ func (h *Hub) views() []View {
 	defer h.mu.RUnlock()
 	out := make([]View, 0, len(h.order))
 	for _, id := range h.order {
-		out = append(out, h.items[id].view())
+		v := h.items[id].view()
+		if h.usage != nil {
+			h.usage.fill(&v)
+		}
+		out = append(out, v)
 	}
 	return out
 }
@@ -344,6 +353,7 @@ func (h *Hub) remove(id string) error {
 		}
 	}
 	h.mu.Unlock()
+	h.store.forget(id)
 	if h.onChange != nil {
 		h.onChange() // drops the id from the saved disabled list
 	}
@@ -359,19 +369,15 @@ func (h *Hub) writeErr(err error) error {
 
 // ---- request checks ----
 
-// allowedRequest reports whether a request may use the editing routes: the page's own header, a Host the
-// hub knows, and no foreign Origin. The Host check is what stops DNS rebinding, where a hostile page is
-// "same origin" with the hub and could otherwise send the header.
-func (h *Hub) allowedRequest(r *http.Request) bool {
-	if r.Header.Get("X-Ostler") != "1" {
-		return false
-	}
+// hostOK reports whether a request has a Host the hub knows and no foreign Origin. The Host check is what
+// stops DNS rebinding, where a hostile page is "same origin" with the hub and could otherwise send the header.
+func hostOK(hosts map[string]bool, r *http.Request) bool {
 	host := strings.ToLower(r.Host)
 	if hn, _, err := net.SplitHostPort(host); err == nil {
 		host = hn
 	}
 	host = strings.Trim(host, "[]")
-	if !h.edit.hosts[host] {
+	if !hosts[host] {
 		return false
 	}
 	if origin := r.Header.Get("Origin"); origin != "" {
@@ -381,6 +387,11 @@ func (h *Hub) allowedRequest(r *http.Request) bool {
 		}
 	}
 	return true
+}
+
+// allowedRequest reports whether a request may use the editing routes: the page's own header and hostOK.
+func (h *Hub) allowedRequest(r *http.Request) bool {
+	return r.Header.Get("X-Ostler") == "1" && hostOK(h.edit.hosts, r)
 }
 
 func (h *Hub) editRoute(next http.HandlerFunc) http.HandlerFunc {
@@ -426,7 +437,7 @@ func replyEdit(w http.ResponseWriter, err error, extra map[string]any) {
 
 func (h *Hub) manageRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/meta", func(w http.ResponseWriter, r *http.Request) {
-		meta := map[string]any{"canEdit": h.edit != nil, "urls": h.urls}
+		meta := map[string]any{"canEdit": h.edit != nil, "urls": h.urls, "login": h.auth.mode()}
 		if h.edit != nil {
 			meta["root"] = h.edit.root
 		}
@@ -443,19 +454,26 @@ func (h *Hub) manageRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/services", h.editRoute(func(w http.ResponseWriter, r *http.Request) {
 		s, err := readService(r)
 		if err == nil {
+			done := allTasks.Start(normalize(s).ID, "Create", "you")
 			err = h.create(s)
+			done(err)
 		}
 		replyEdit(w, err, map[string]any{"id": strings.TrimSpace(s.ID)})
 	}))
 	mux.HandleFunc("PUT /api/services/{id}", h.editRoute(func(w http.ResponseWriter, r *http.Request) {
 		s, err := readService(r)
 		if err == nil {
+			done := allTasks.Start(r.PathValue("id"), "Save settings", "you")
 			err = h.update(r.PathValue("id"), s)
+			done(err)
 		}
 		replyEdit(w, err, nil)
 	}))
 	mux.HandleFunc("DELETE /api/services/{id}", h.editRoute(func(w http.ResponseWriter, r *http.Request) {
-		replyEdit(w, h.remove(r.PathValue("id")), nil)
+		done := allTasks.Start(r.PathValue("id"), "Delete", "you")
+		err := h.remove(r.PathValue("id"))
+		done(err)
+		replyEdit(w, err, nil)
 	}))
 }
 

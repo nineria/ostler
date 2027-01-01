@@ -9,9 +9,10 @@ Style: warm stone neutrals with one copper accent and a horseshoe mark (`web/src
 `web/public/favicon.svg`). Keep the README and the page in that voice: calm, plain, a stable hand, not a control room.
 
 - Backend: `main.go`, `runner.go` (process supervision), `checker.go` (checks, heartbeats, buttons),
-  `logbuf.go` (log ring, levels), `api.go` (HTTP API and log streams), `config.go`, `manage.go` (editing services: validate, write
+  `logbuf.go` (log ring, levels), `tasks.go` (the activity list), `usage.go` (CPU and memory from `ps`), `store.go` (saves logs, activity and usage), `auth.go` (the login; every route needs it unless listed in `open`), `api.go` (HTTP API and log streams), `config.go`, `manage.go` (editing services: validate, write
   the file, swap runners).
 - Page: `web/` (React, Tailwind, TanStack Query and ui-sdk, built with Vite+), embedded from `web/dist`.
+  `Overview.tsx` (home), `ServicePage.tsx` (one service and its tabs), `Nav.tsx` (the service list), `Activity.tsx`, `Chart.tsx`.
 - Build: `make` (builds the page, then the binary). Check: `make check`.
 - Page changes without restarting Ostler: run it with `OSTLER_UI=web/dist`, then `cd web && pnpm run build`.
 
@@ -19,5 +20,5 @@ Before using ui-sdk, follow the ui-sdk skill if it's installed, and read
 `web/node_modules/@ui-sdk/react/docs/llms.txt`. To build a new component, also search
 `web/node_modules/@ui-sdk/react/docs/core.md` by heading, and read `rendering.md` next to it.
 
-Branches: open pull requests against `develop`. CI passing with no conflict squash-merges them
-(`.github/workflows/auto-merge.yml`); `develop` reaches `main` by a pull request merged by hand.
+Branches: open pull requests against `develop`, run `make check` locally first (GitHub runs it on Linux and macOS too, then `.github/smoke.sh`); nothing merges itself: react 👍 on the Telegram "PR opened" message to squash-merge;
+`develop` reaches `main` by a pull request merged by hand.
