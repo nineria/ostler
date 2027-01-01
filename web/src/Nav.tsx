@@ -102,7 +102,9 @@ export function ServiceTree({
         <SegmentedControlItem value="kind">Kind</SegmentedControlItem>
         <SegmentedControlItem value="status">Status</SegmentedControlItem>
       </SegmentedControl>
-      {shown.length === 0 && <p className="px-2 text-label-2">No service matches.</p>}
+      {shown.length === 0 && services.length > 0 && (
+        <p className="px-2 text-label-2">No service matches.</p>
+      )}
       {shown.map((g) => (
         <Collapsible key={`${by}:${g.id}`} defaultOpen className="mt-4">
           <div className="flex items-center" data-services={g.items.map((s) => s.id).join(" ")}>

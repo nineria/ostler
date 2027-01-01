@@ -59,6 +59,21 @@ dashboard to babysit. You add and edit your services in the page, or in one JSON
 
 ## Quick start
 
+On macOS or Linux, download it and start it:
+
+```bash
+curl -fsSL "https://github.com/nineria/ostler/releases/latest/download/ostler-$(uname -s)-$(uname -m).tar.gz" | tar xz
+cd ostler && ./ostler
+```
+
+Open <http://127.0.0.1:8090> and press **New service**. Your services are saved in
+`~/.config/ostler/ostler.json`.
+
+If you download it in a browser instead, macOS blocks it, because it isn't signed by Apple. Use the command
+above. [Each release](https://github.com/nineria/ostler/releases) also has a `checksums.txt`.
+
+### Build it yourself
+
 You need Go 1.24 or newer, Node 20 or newer, and [pnpm](https://pnpm.io).
 
 ```bash
@@ -68,12 +83,10 @@ cp ostler.example.json ostler.json    # then edit it for your services
 ./ostler
 ```
 
-Open <http://127.0.0.1:8090>.
-
 ### Try the demo first
 
 The demo runs three pretend services (an API, a web server and a job worker that logs a warning and an
-error) and two checks, with no setup. From the repository root:
+error) and two checks. From a clone of this repository:
 
 ```bash
 OSTLER_CONFIG=examples/demo/ostler.json ./ostler
@@ -99,7 +112,8 @@ Editing lets a request set a command, so it is **on only when Ostler listens on 
 
 You can still write `ostler.json` by hand; the page and the file edit the same thing.
 
-`ostler.json` sits next to the binary (or set `OSTLER_CONFIG`). Commands run through `sh -c`, in `root`
+Ostler uses the first `ostler.json` it finds next to the binary, in the folder you start it from, or in
+`~/.config/ostler`, where it creates an empty one if there is none. `OSTLER_CONFIG` names another file. Commands run through `sh -c`, in `root`
 joined with the service's `dir`.
 
 ```json
@@ -242,8 +256,10 @@ OSTLER_UI=web/dist ./ostler          # serve the page from disk, then rebuild it
 cd web && pnpm run build
 ```
 
-Open pull requests against `develop` and run `make check` locally first; there is no CI. React 👍 to the "PR opened" message in Telegram to squash-merge it (👎 leaves it open).
+Open pull requests against `develop` and run `make check` locally first; GitHub runs it on Linux and macOS too. React 👍 to the "PR opened" message in Telegram to squash-merge it (👎 leaves it open).
 `develop` reaches `main` by a pull request merged by hand.
+
+To publish a release, push a tag such as `v0.1.0`. GitHub builds the downloads, tests one and publishes them.
 
 The page is React with Tailwind, TanStack Query and [ui-sdk](https://ui-sdk.dev), built with Vite+.
 
