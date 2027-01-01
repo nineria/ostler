@@ -2,6 +2,7 @@ package main
 
 import (
 	"log"
+	"math"
 	"os"
 	"os/exec"
 	"regexp"
@@ -31,7 +32,7 @@ type Sample struct {
 type series struct{ fine, coarse, pending []Sample }
 
 func (s *series) add(v Sample) {
-	s.fine = keepLast(append(s.fine, v), fineMax)
+	s.fine = keepLast(append(s.fine, v), fineMax, time.Hour)
 	s.pending = append(s.pending, v)
 	if len(s.pending) < coarseOf {
 		return
@@ -42,15 +43,49 @@ func (s *series) add(v Sample) {
 		avg.Mem += p.Mem / coarseOf
 	}
 	s.pending = s.pending[:0]
-	s.coarse = keepLast(append(s.coarse, avg), coarseMax)
+	s.coarse = keepLast(append(s.coarse, avg), coarseMax, 24*time.Hour)
 }
 
-func keepLast(s []Sample, n int) []Sample {
-	if len(s) > n {
-		copy(s, s[len(s)-n:])
-		s = s[:n]
+// keepLast drops what is more than n samples or the given time behind the newest. Both matter: a service
+// that was off for a while has few samples that are old.
+func keepLast(s []Sample, n int, span time.Duration) []Sample {
+	from := max(0, len(s)-n)
+	for oldest := s[len(s)-1].T - int64(span.Seconds()); s[from].T < oldest; {
+		from++
 	}
-	return s
+	return s[:copy(s, s[from:])]
+}
+
+type savedSeries struct {
+	Fine   []Sample `json:"fine"`
+	Coarse []Sample `json:"coarse"`
+}
+
+type savedUsage struct {
+	Machine  savedSeries            `json:"machine"`
+	Services map[string]savedSeries `json:"services"`
+}
+
+func (u *Usage) snapshot() savedUsage {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	save := func(s *series) savedSeries {
+		return savedSeries{append([]Sample{}, s.fine...), append([]Sample{}, s.coarse...)}
+	}
+	out := savedUsage{save(&u.machine), map[string]savedSeries{}}
+	for id, s := range u.services {
+		out.Services[id] = save(s)
+	}
+	return out
+}
+
+func (u *Usage) restore(saved savedUsage) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.machine = series{fine: saved.Machine.Fine, coarse: saved.Machine.Coarse}
+	for id, s := range saved.Services {
+		u.services[id] = &series{fine: s.Fine, coarse: s.Coarse}
+	}
 }
 
 // HostView is the machine Ostler runs on.
@@ -193,7 +228,7 @@ func (u *Usage) sample(pids map[string]int, known map[string]bool) error {
 	u.host.Mem, u.host.MemTotal = used, total
 	u.host.DiskTotal = int64(fs.Blocks) * int64(fs.Bsize)
 	u.host.Disk = u.host.DiskTotal - int64(fs.Bavail)*int64(fs.Bsize)
-	u.machine.add(Sample{now, u.host.CPU, used})
+	u.machine.add(Sample{now, tenth(u.host.CPU), used})
 
 	u.last = map[string]Sample{}
 	for id, pid := range pids {
@@ -206,7 +241,7 @@ func (u *Usage) sample(pids map[string]int, known map[string]bool) error {
 			s = &series{}
 			u.services[id] = s
 		}
-		u.last[id] = Sample{now, c, m}
+		u.last[id] = Sample{now, tenth(c), m}
 		s.add(u.last[id])
 	}
 	for id := range u.services {
@@ -216,6 +251,8 @@ func (u *Usage) sample(pids map[string]int, known map[string]bool) error {
 	}
 	return nil
 }
+
+func tenth(f float64) float64 { return math.Round(f*10) / 10 }
 
 func (u *Usage) Host() HostView {
 	u.mu.Lock()

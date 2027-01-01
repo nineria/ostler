@@ -353,6 +353,7 @@ func (h *Hub) remove(id string) error {
 		}
 	}
 	h.mu.Unlock()
+	h.store.forget(id)
 	if h.onChange != nil {
 		h.onChange() // drops the id from the saved disabled list
 	}

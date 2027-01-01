@@ -20,11 +20,11 @@ type Task struct {
 }
 
 // TaskLog keeps the last maxTasks tasks, oldest first.
-// shortcut: memory only, so the history starts over with Ostler; write it to a file if that is missed.
 type TaskLog struct {
 	mu    sync.Mutex
 	next  int
 	tasks []Task
+	dirty bool // changed since it was saved
 }
 
 var allTasks = &TaskLog{}
@@ -34,6 +34,7 @@ func (l *TaskLog) Start(service, what, by string) func(error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.next++
+	l.dirty = true
 	id := l.next
 	l.tasks = append(l.tasks, Task{ID: id, Service: service, What: what, By: by, Start: time.Now().UnixMilli(), Count: 1})
 	if len(l.tasks) > maxTasks {
@@ -58,6 +59,7 @@ func (l *TaskLog) finish(id int, err error) {
 	if at < 0 {
 		return
 	}
+	l.dirty = true
 	t := &l.tasks[at]
 	t.End = time.Now().UnixMilli()
 	if err == nil {
@@ -76,6 +78,37 @@ func (l *TaskLog) finish(id int, err error) {
 		}
 		return
 	}
+}
+
+// restore puts back the saved tasks. One that was still running was cut off.
+func (l *TaskLog) restore(tasks []Task) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for i := range tasks {
+		t := &tasks[i]
+		if t.End == 0 {
+			t.End, t.Error = t.Start, "Ostler stopped before this ended"
+		}
+		l.next = max(l.next, t.ID)
+	}
+	l.tasks = tasks
+}
+
+// unsaved returns all tasks, oldest first, if anything changed since the last call.
+func (l *TaskLog) unsaved() ([]Task, bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if !l.dirty {
+		return nil, false
+	}
+	l.dirty = false
+	return append([]Task{}, l.tasks...), true
+}
+
+func (l *TaskLog) saveFailed() {
+	l.mu.Lock()
+	l.dirty = true
+	l.mu.Unlock()
 }
 
 // List returns the tasks, newest first.

@@ -142,6 +142,7 @@ See [`ostler.example.json`](ostler.example.json) for a complete example.
 | `OSTLER_EDIT` | on for loopback only | `1` allows editing services from the page on any bind address, `0` turns it off. |
 | `OSTLER_AUTH` | on | `0` turns the login off, for a page behind a proxy that has its own. |
 | `OSTLER_HOSTS` | none | Extra host names the page may be opened with while editing is on, for example a VPN name. The bind addresses and `localhost` are always allowed. |
+| `OSTLER_HISTORY` | `~/.config/ostler/history` | Folder for saved logs, activity and usage. `0` keeps them in memory only. |
 | `OSTLER_STATE` | `~/.config/ostler/state.json` | Remembers which services you disabled. |
 
 ## Use it from your phone
@@ -223,8 +224,10 @@ Load it with `launchctl load ~/Library/LaunchAgents/dev.ostler.plist`. Ostler ad
 - Each service runs in its own process group; stopping signals the group, then kills it after 8 seconds.
 - File watching polls the watched folders every 2 seconds instead of using one file descriptor per file,
   so large `node_modules` trees can't exhaust the limit. Changes are debounced until the files settle.
-- Each service keeps its last 2000 log lines in memory. Nothing is written to disk except the list of
-  disabled services, so logs, activity and usage start over when Ostler restarts.
+- Each service keeps its last 2000 log lines, and Ostler its last 500 activity entries and a day of usage.
+  They are saved in `~/.config/ostler/history`, readable by you only, so they outlive a restart. Logs and
+  activity are saved every 2 seconds and usage every 5 minutes, which is the most a hard crash can lose.
+  Logs can hold secrets that a service prints; `OSTLER_HISTORY=0` keeps everything in memory instead.
 - Usage comes from `ps` every 5 seconds. It adds up a service's process, its group and everything they
   started. Memory is resident memory, so what macOS has compressed isn't counted. On Linux `ps` reports
   CPU averaged over each process's life, so the CPU numbers there react slowly.
