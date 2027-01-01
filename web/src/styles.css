@@ -383,6 +383,26 @@ body {
   color: var(--color-accent);
 }
 
+[data-slot="password-input"] {
+  width: 100%;
+  height: var(--control);
+  border-radius: var(--control-radius);
+}
+/* The box around the field shows the focus. */
+[data-slot="password-input"] input:focus-visible {
+  outline: none;
+}
+.btn.account {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  color: var(--color-label-2);
+}
+.btn.account:hover {
+  background: var(--color-muted);
+  color: var(--color-label);
+}
+
 .page-tabs {
   display: flex;
   gap: 20px;
@@ -509,4 +529,7 @@ table.services td a:hover {
   body {
     font-size: 16px;
   }
+}
+[data-slot="dialog-content"].account-dialog {
+  width: min(calc(100vw - 24px), 26rem);
 }

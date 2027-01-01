@@ -100,8 +100,23 @@ export function statusOf(s: Service): Status {
   }
 }
 
+/**
+ * Ostler wants a login, or has no password yet (setup). Then `here` says whether this browser may choose
+ * it, and `page` is the address on Ostler's own computer where that is possible.
+ */
+export type Locked = { login: "needed" | "setup"; here?: boolean; page?: string };
+export class LoginError extends Error {
+  constructor(readonly locked: Locked) {
+    super("Sign in first.");
+  }
+}
+
 async function get<T>(path: string): Promise<T> {
   const res = await fetch(`/api/${path}`);
+  if (res.status === 401) {
+    const body = await res.json().catch(() => null);
+    throw new LoginError(body?.login === "setup" ? body : { login: "needed" });
+  }
   if (!res.ok) throw new Error(String(res.status));
   return res.json();
 }
@@ -121,9 +136,13 @@ export const getUsage = async (range: Range, id?: string) =>
 
 export type ActionResult = { ok: boolean; output?: string; error?: string };
 
-export async function post(path: string): Promise<ActionResult> {
+export async function post(path: string, json?: unknown): Promise<ActionResult> {
   try {
-    const res = await fetch(`/api/${path}`, { method: "POST", headers: { "X-Ostler": "1" } });
+    const res = await fetch(`/api/${path}`, {
+      method: "POST",
+      headers: HEADERS,
+      body: json === undefined ? undefined : JSON.stringify(json),
+    });
     const body = (await res.json().catch(() => null)) as ActionResult | null;
     if (body) return res.ok ? body : { ...body, ok: false };
     return { ok: false, error: `Ostler answered with ${res.status}.` };
@@ -154,13 +173,9 @@ export type ServiceConfig = {
   links?: { label: string; path: string }[];
 };
 
-export type Meta = { canEdit: boolean; root?: string; urls?: string[] };
+export type Meta = { canEdit: boolean; root?: string; urls?: string[]; login?: "on" | "off" | "" };
 
-export async function getMeta(): Promise<Meta> {
-  const res = await fetch("/api/meta");
-  if (!res.ok) throw new Error(String(res.status));
-  return res.json();
-}
+export const getMeta = () => get<Meta>("meta");
 
 const HEADERS = { "X-Ostler": "1", "Content-Type": "application/json" };
 
