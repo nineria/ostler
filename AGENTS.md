@@ -9,9 +9,10 @@ Style: warm stone neutrals with one copper accent and a horseshoe mark (`web/src
 `web/public/favicon.svg`). Keep the README and the page in that voice: calm, plain, a stable hand, not a control room.
 
 - Backend: `main.go`, `runner.go` (process supervision), `checker.go` (checks, heartbeats, buttons),
-  `logbuf.go` (log ring, levels), `api.go` (HTTP API and log streams), `config.go`, `manage.go` (editing services: validate, write
+  `logbuf.go` (log ring, levels), `tasks.go` (the activity list), `usage.go` (CPU and memory from `ps`), `api.go` (HTTP API and log streams), `config.go`, `manage.go` (editing services: validate, write
   the file, swap runners).
 - Page: `web/` (React, Tailwind, TanStack Query and ui-sdk, built with Vite+), embedded from `web/dist`.
+  `Overview.tsx` (home), `ServicePage.tsx` (one service and its tabs), `Nav.tsx` (the service list), `Activity.tsx`, `Chart.tsx`.
 - Build: `make` (builds the page, then the binary). Check: `make check`.
 - Page changes without restarting Ostler: run it with `OSTLER_UI=web/dist`, then `cd web && pnpm run build`.
 

@@ -226,7 +226,11 @@ func (h *Hub) views() []View {
 	defer h.mu.RUnlock()
 	out := make([]View, 0, len(h.order))
 	for _, id := range h.order {
-		out = append(out, h.items[id].view())
+		v := h.items[id].view()
+		if h.usage != nil {
+			h.usage.fill(&v)
+		}
+		out = append(out, v)
 	}
 	return out
 }
@@ -449,19 +453,26 @@ func (h *Hub) manageRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/services", h.editRoute(func(w http.ResponseWriter, r *http.Request) {
 		s, err := readService(r)
 		if err == nil {
+			done := allTasks.Start(normalize(s).ID, "Create", "you")
 			err = h.create(s)
+			done(err)
 		}
 		replyEdit(w, err, map[string]any{"id": strings.TrimSpace(s.ID)})
 	}))
 	mux.HandleFunc("PUT /api/services/{id}", h.editRoute(func(w http.ResponseWriter, r *http.Request) {
 		s, err := readService(r)
 		if err == nil {
+			done := allTasks.Start(r.PathValue("id"), "Save settings", "you")
 			err = h.update(r.PathValue("id"), s)
+			done(err)
 		}
 		replyEdit(w, err, nil)
 	}))
 	mux.HandleFunc("DELETE /api/services/{id}", h.editRoute(func(w http.ResponseWriter, r *http.Request) {
-		replyEdit(w, h.remove(r.PathValue("id")), nil)
+		done := allTasks.Start(r.PathValue("id"), "Delete", "you")
+		err := h.remove(r.PathValue("id"))
+		done(err)
+		replyEdit(w, err, nil)
 	}))
 }
 

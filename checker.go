@@ -194,10 +194,18 @@ func (c *Checker) runCheck() {
 	case changed || first:
 		if state == "ok" {
 			c.log.Note("up (was down %s)", downFor)
+			if !first {
+				allTasks.Add(c.svc.ID, "Check passes again", "ostler", nil)
+			}
 		} else {
 			// why, not just that: the exit status and the check's last output line
 			_, werr := os.Stat(c.dir)
 			c.log.Note("not responding: %v: %s (dir %s, stat: %v)", err, detail, c.dir, werr)
+			why := detail
+			if why == "" {
+				why = err.Error()
+			}
+			allTasks.Add(c.svc.ID, "Check failed", "ostler", errors.New(why))
 		}
 	}
 	if state == "ok" && c.svc.Heartbeat != nil && c.svc.Heartbeat.URL != "" {

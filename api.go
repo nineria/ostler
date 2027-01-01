@@ -47,6 +47,8 @@ type View struct {
 	Blocker  *Blocker     `json:"blocker,omitempty"` // what holds the service's port
 	Buttons  []ButtonView `json:"buttons"`
 	Links    []Link       `json:"links"`
+	Docker   bool         `json:"docker,omitempty"` // runs in a container, so Use can't be measured
+	Use      *Sample      `json:"use,omitempty"`
 }
 
 type item struct {
@@ -99,6 +101,8 @@ type Hub struct {
 	strictHosts map[string]bool
 	// urls are the addresses the page can be opened at, shown in the page and at startup.
 	urls []string
+	// usage is nil in tests that don't measure.
+	usage *Usage
 }
 
 // streamLogs sends a log's lines as server-sent events until the reader goes away.
@@ -167,12 +171,40 @@ func (h *Hub) needsHeader(next http.HandlerFunc) http.HandlerFunc {
 	})
 }
 
+// buttonLabel names a button in the task log.
+func (h *Hub) buttonLabel(id, button string) string {
+	if it, ok := h.get(id); ok {
+		for _, b := range it.svc().Buttons {
+			if b.ID == button {
+				return b.Label
+			}
+		}
+	}
+	return "Unknown action"
+}
+
 func (h *Hub) routes(ui fs.FS) http.Handler {
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /api/services", h.hostGuard(func(w http.ResponseWriter, r *http.Request) {
-		jsonOut(w, 200, map[string]any{"services": h.views(), "now": time.Now().Unix()})
+		out := map[string]any{"services": h.views(), "now": time.Now().Unix()}
+		if h.usage != nil {
+			out["host"] = h.usage.Host()
+		}
+		jsonOut(w, 200, out)
 	}))
+	mux.HandleFunc("GET /api/tasks", h.hostGuard(func(w http.ResponseWriter, r *http.Request) {
+		jsonOut(w, 200, map[string]any{"tasks": allTasks.List()})
+	}))
+	history := func(w http.ResponseWriter, r *http.Request) {
+		if h.usage == nil {
+			http.NotFound(w, r)
+			return
+		}
+		jsonOut(w, 200, map[string]any{"samples": h.usage.History(r.PathValue("id"), r.URL.Query().Get("range") == "day")})
+	}
+	mux.HandleFunc("GET /api/usage", h.hostGuard(history))
+	mux.HandleFunc("GET /api/services/{id}/usage", h.hostGuard(history))
 
 	mux.HandleFunc("GET /api/services/{id}/logs", h.hostGuard(func(w http.ResponseWriter, r *http.Request) {
 		it, ok := h.get(r.PathValue("id"))
@@ -184,13 +216,19 @@ func (h *Hub) routes(ui fs.FS) http.Handler {
 	}))
 	mux.HandleFunc("GET /api/logs", h.hostGuard(func(w http.ResponseWriter, r *http.Request) { streamLogs(w, r, allLogs) }))
 
-	act := func(w http.ResponseWriter, r *http.Request, fn func(item) (string, error)) {
+	// act runs fn on the service in the path. A named action goes into the task log.
+	act := func(w http.ResponseWriter, r *http.Request, what string, fn func(item) (string, error)) {
 		it, ok := h.get(r.PathValue("id"))
 		if !ok {
 			jsonOut(w, 404, map[string]any{"ok": false, "error": "unknown service"})
 			return
 		}
+		done := func(error) {}
+		if what != "" {
+			done = allTasks.Start(r.PathValue("id"), what, "you")
+		}
 		out, err := fn(it)
+		done(err)
 		switch {
 		case errors.Is(err, errBusy):
 			jsonOut(w, 409, map[string]any{"ok": false, "error": err.Error()})
@@ -207,7 +245,7 @@ func (h *Hub) routes(ui fs.FS) http.Handler {
 		return nil
 	}
 	mux.HandleFunc("POST /api/services/{id}/start", h.needsHeader(func(w http.ResponseWriter, r *http.Request) {
-		act(w, r, func(it item) (string, error) {
+		act(w, r, "Start", func(it item) (string, error) {
 			if err := processOnly(it); err != nil {
 				return "", err
 			}
@@ -219,7 +257,7 @@ func (h *Hub) routes(ui fs.FS) http.Handler {
 		})
 	}))
 	mux.HandleFunc("POST /api/services/{id}/stop", h.needsHeader(func(w http.ResponseWriter, r *http.Request) {
-		act(w, r, func(it item) (string, error) {
+		act(w, r, "Stop", func(it item) (string, error) {
 			if err := processOnly(it); err != nil {
 				return "", err
 			}
@@ -228,7 +266,7 @@ func (h *Hub) routes(ui fs.FS) http.Handler {
 		})
 	}))
 	mux.HandleFunc("POST /api/services/{id}/restart", h.needsHeader(func(w http.ResponseWriter, r *http.Request) {
-		act(w, r, func(it item) (string, error) {
+		act(w, r, "Restart", func(it item) (string, error) {
 			if err := processOnly(it); err != nil {
 				return "", err
 			}
@@ -240,7 +278,7 @@ func (h *Hub) routes(ui fs.FS) http.Handler {
 		})
 	}))
 	mux.HandleFunc("POST /api/services/{id}/free-port", h.needsHeader(func(w http.ResponseWriter, r *http.Request) {
-		act(w, r, func(it item) (string, error) {
+		act(w, r, "Free port", func(it item) (string, error) {
 			if err := processOnly(it); err != nil {
 				return "", err
 			}
@@ -248,7 +286,7 @@ func (h *Hub) routes(ui fs.FS) http.Handler {
 		})
 	}))
 	mux.HandleFunc("POST /api/services/{id}/disable", h.needsHeader(func(w http.ResponseWriter, r *http.Request) {
-		act(w, r, func(it item) (string, error) {
+		act(w, r, "Disable", func(it item) (string, error) {
 			it.disable()
 			if h.onChange != nil {
 				h.onChange()
@@ -257,7 +295,7 @@ func (h *Hub) routes(ui fs.FS) http.Handler {
 		})
 	}))
 	mux.HandleFunc("POST /api/services/{id}/enable", h.needsHeader(func(w http.ResponseWriter, r *http.Request) {
-		act(w, r, func(it item) (string, error) {
+		act(w, r, "Enable", func(it item) (string, error) {
 			it.enable()
 			if h.onChange != nil {
 				h.onChange()
@@ -266,7 +304,7 @@ func (h *Hub) routes(ui fs.FS) http.Handler {
 		})
 	}))
 	mux.HandleFunc("POST /api/services/{id}/clear", h.needsHeader(func(w http.ResponseWriter, r *http.Request) {
-		act(w, r, func(it item) (string, error) {
+		act(w, r, "", func(it item) (string, error) {
 			it.logs().Clear()
 			return "", nil
 		})
@@ -276,7 +314,7 @@ func (h *Hub) routes(ui fs.FS) http.Handler {
 		jsonOut(w, 200, map[string]any{"ok": true})
 	}))
 	mux.HandleFunc("POST /api/services/{id}/buttons/{button}", h.needsHeader(func(w http.ResponseWriter, r *http.Request) {
-		act(w, r, func(it item) (string, error) {
+		act(w, r, h.buttonLabel(r.PathValue("id"), r.PathValue("button")), func(it item) (string, error) {
 			if it.runner != nil {
 				return it.runner.RunButton(r.PathValue("button"))
 			}

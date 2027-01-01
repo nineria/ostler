@@ -45,7 +45,14 @@ dashboard to babysit. You add and edit your services in the page, or in one JSON
 - **Manage services in the page.** Add, edit and delete services from the browser, with a form for each
   kind. Saving writes `ostler.json` and restarts only that service. See
   [Manage services in the page](#manage-services-in-the-page).
-- **Responsive page.** A sidebar and a large log pane on a PC; a single column with a tab bar on a phone.
+- **Overview.** One page that says what needs a look, lists every service in a sortable table, and shows the
+  machine's CPU, memory and disk. Tick several services to start, restart or stop them together.
+- **Usage.** CPU and memory per service, over the last hour or day. A service that runs in Docker isn't
+  measured, because its work happens outside the processes Ostler starts.
+- **Activity.** What you did and what Ostler did by itself (builds, crashes, failed checks), with the result.
+  The same failure in a row is one entry with a count.
+- **Responsive page.** A sidebar with your services by group, kind or status on a PC; a single column with a
+  tab bar on a phone.
   Every service has a status mark with its own shape (circle, triangle, square, ring), so the state reads
   without color.
   Light and dark follow the system. Star services to pin them.
@@ -199,7 +206,10 @@ Load it with `launchctl load ~/Library/LaunchAgents/dev.ostler.plist`. Ostler ad
 - File watching polls the watched folders every 2 seconds instead of using one file descriptor per file,
   so large `node_modules` trees can't exhaust the limit. Changes are debounced until the files settle.
 - Each service keeps its last 2000 log lines in memory. Nothing is written to disk except the list of
-  disabled services.
+  disabled services, so logs, activity and usage start over when Ostler restarts.
+- Usage comes from `ps` every 5 seconds. It adds up a service's process, its group and everything they
+  started. Memory is resident memory, so what macOS has compressed isn't counted. On Linux `ps` reports
+  CPU averaged over each process's life, so the CPU numbers there react slowly.
 - The page polls `/api/services` every 3 seconds while it is visible, and streams logs with server-sent
   events.
 

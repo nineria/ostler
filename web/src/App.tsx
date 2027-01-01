@@ -1,5 +1,4 @@
-import { Brand } from "./Brand";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   AlertDialog,
   AlertDialogBackdrop,
@@ -8,16 +7,19 @@ import {
   AlertDialogDescription,
   AlertDialogTitle,
 } from "@ui-sdk/react/alert-dialog";
-import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import { Toast, ToastAction, ToastDescription, ToastRegion, ToastTitle } from "@ui-sdk/react/toast";
+import { Activity } from "./Activity";
+import { needsAttention, type Service } from "./api";
+import { Brand } from "./Brand";
 import { ContextMenu } from "./ContextMenu";
 import { ServiceEditor } from "./Editor";
-import { AllLogs, Detail, Filters, Health, ServiceList, type Only } from "./Services";
-import { Button } from "@ui-sdk/react/button";
+import { LogView } from "./Logs";
+import { Search, ServiceTree } from "./Nav";
+import { Overview } from "./Overview";
+import { ServicePage } from "./ServicePage";
 import {
   EditorContext,
   Icon,
-  Lamp,
   confirm,
   toast,
   useDesktop,
@@ -25,16 +27,30 @@ import {
   useRoute,
   useServices,
   useStarred,
+  type Page,
 } from "./shared";
 
-const TABS = [
+const PAGES: { id: Page; label: string; href: string; icon: ReactNode }[] = [
+  {
+    id: "overview",
+    label: "Overview",
+    href: "#/",
+    icon: <path d="m4 11 8-7 8 7M6 9.5V20h12V9.5" />,
+  },
   {
     id: "services",
     label: "Services",
-    icon: <path d="M4 5h6v6H4zM14 5h6v6h-6zM4 15h6v6H4zM14 15h6v6h-6z" />,
+    href: "#/services",
+    icon: <path d="M4 5h16v6H4zM4 13h16v6H4zM8 8h.01M8 16h.01" />,
   },
-  { id: "logs", label: "Logs", icon: <path d="M5 6h14M5 12h14M5 18h9" /> },
-] as const;
+  {
+    id: "activity",
+    label: "Activity",
+    href: "#/activity",
+    icon: <path d="M12 7v5l3 2M21 12a9 9 0 1 1-3-6.7M21 4v4h-4" />,
+  },
+  { id: "logs", label: "Logs", href: "#/logs", icon: <path d="M5 6h14M5 12h14M5 18h9" /> },
+];
 
 function Dialogs() {
   return (
@@ -101,57 +117,160 @@ function useSlashShortcut() {
   }, []);
 }
 
+function AllLogs({ services, fill }: { services: Service[]; fill: boolean }) {
+  return (
+    <LogView
+      url="/api/logs"
+      clearPath="logs/clear"
+      names={Object.fromEntries(services.map((s) => [s.id, s.name]))}
+      fill={fill}
+      title="All services"
+    />
+  );
+}
+
 export function App() {
   const [editing, setEditing] = useState<{ id?: string; group?: string } | null>(null);
   const canEdit = useMeta().data?.canEdit === true;
-  const { data: services, isError } = useServices();
-  const [route, go] = useRoute();
+  const { data, isError } = useServices();
+  const [route] = useRoute();
   const desktop = useDesktop();
   const [starred, toggleStar] = useStarred();
   const [query, setQuery] = useState("");
-  const [only, setOnly] = useState<Only>("all");
   useSlashShortcut();
 
-  const selected = route.kind === "service" ? services?.find((s) => s.id === route.id) : undefined;
-  const selectedId = selected?.id ?? null;
-
-  if (services === undefined) {
+  if (data === undefined) {
     return (
       <main className="mx-auto max-w-160 px-4 py-10">
-        <p className="text-[17px] text-label-2" role="status">
+        <p className="text-label-2" role="status">
           {isError ? "Can't reach Ostler." : "Loading…"}
         </p>
       </main>
     );
   }
+  const { services, host } = data;
+  const selected = route.kind === "service" ? services.find((s) => s.id === route.id) : undefined;
+  const attention = services.filter(needsAttention).length;
+  // A PC always shows the services in the sidebar, and a deleted service has no page.
+  const page: Page | "service" =
+    route.kind === "service"
+      ? selected
+        ? "service"
+        : "overview"
+      : route.kind === "services" && desktop
+        ? "overview"
+        : route.kind;
 
-  const list = (
+  const tree = (
+    <ServiceTree
+      services={services}
+      query={query}
+      starred={starred}
+      selected={selected?.id}
+      tab={desktop && route.kind === "service" ? route.tab : undefined}
+    />
+  );
+  const heading = (text: string) => (
+    <h1 className="title mt-0 mb-5 text-[30px] lg:text-[26px]">{text}</h1>
+  );
+  const content = (
     <>
-      {canEdit && (
-        <Button className="mb-3 w-full" onClick={() => setEditing({})}>
-          New service
-        </Button>
+      {isError && (
+        <p className="mt-0 mb-4 font-semibold text-warn" role="status">
+          Update failed. Showing the last result.
+        </p>
       )}
-      <Filters query={query} setQuery={setQuery} only={only} setOnly={setOnly} />
-      <ServiceList
-        services={services}
-        query={query}
-        only={only}
-        selectedId={selectedId}
-        starred={starred}
-        toggleStar={toggleStar}
-      />
+      {page === "service" && selected && route.kind === "service" ? (
+        <ServicePage
+          key={selected.id}
+          s={selected}
+          services={services}
+          tab={route.tab}
+          desktop={desktop}
+          starred={starred.has(selected.id)}
+          toggleStar={() => toggleStar(selected.id)}
+        />
+      ) : page === "logs" ? (
+        <>
+          {heading("Logs")}
+          <AllLogs services={services} fill={desktop} />
+        </>
+      ) : page === "activity" ? (
+        <>
+          {heading("Activity")}
+          <Activity services={services} />
+        </>
+      ) : page === "services" ? (
+        <>
+          {heading("Services")}
+          <div className="grid gap-3">
+            <Search query={query} setQuery={setQuery} />
+            <div>{tree}</div>
+          </div>
+        </>
+      ) : (
+        <Overview services={services} host={host} query={query} desktop={desktop} />
+      )}
     </>
   );
-  const stale = isError && (
-    <p className="mb-2.5 text-[15px] font-semibold text-warn" role="status">
-      Update failed. Showing the last result.
-    </p>
+  const link = (p: (typeof PAGES)[number], className: string) => (
+    <a
+      key={p.id}
+      href={p.href}
+      className={className}
+      aria-current={
+        page === p.id || (p.id === "services" && page === "service") ? "page" : undefined
+      }
+    >
+      <Icon size={desktop ? 18 : 24}>{p.icon}</Icon>
+      {p.label}
+      {desktop && p.id === "overview" && attention > 0 && (
+        <span className="num ml-auto rounded-full bg-warn/12 px-2 text-[12px] font-semibold text-warn">
+          {attention}
+          <span className="sr-only"> need a look</span>
+        </span>
+      )}
+    </a>
   );
 
-  const wrap = (page: React.ReactNode) => (
+  return (
     <EditorContext.Provider value={(id, group) => setEditing({ id, group })}>
-      {page}
+      {desktop ? (
+        <div className="grid h-dvh grid-cols-[17rem_minmax(0,1fr)]">
+          <aside className="flex min-h-0 flex-col gap-4 border-r border-line bg-card px-3 pt-4">
+            <div className="px-2">
+              <Brand />
+            </div>
+            <nav aria-label="Pages" className="grid gap-0.5">
+              {PAGES.filter((p) => p.id !== "services").map((p) => link(p, "nav-item"))}
+            </nav>
+            <Search query={query} setQuery={setQuery} />
+            <nav aria-label="Services" className="-mx-3 min-h-0 flex-1 overflow-y-auto px-3 pb-4">
+              {tree}
+            </nav>
+          </aside>
+          <main className="flex min-h-0 flex-col overflow-y-auto px-8 py-7">
+            <div className="mx-auto flex w-full max-w-[72rem] flex-1 flex-col lg:min-h-0">
+              {content}
+            </div>
+          </main>
+        </div>
+      ) : (
+        <>
+          <main className="mx-auto max-w-160 px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[calc(var(--tabbar)+env(safe-area-inset-bottom)+24px)]">
+            <div className="pb-4">
+              <Brand />
+            </div>
+            {content}
+          </main>
+          <nav
+            aria-label="Pages"
+            className="fixed inset-x-0 bottom-0 z-10 grid grid-cols-4 border-t border-line bg-card pb-[env(safe-area-inset-bottom)]"
+          >
+            {PAGES.map((p) => link(p, "tab-item"))}
+          </nav>
+        </>
+      )}
       <ContextMenu services={services} />
       {canEdit && (
         <ServiceEditor
@@ -160,89 +279,7 @@ export function App() {
           onClose={() => setEditing(null)}
         />
       )}
-    </EditorContext.Provider>
-  );
-
-  // PC: a sidebar with the list, and the selected service (or the combined log) beside it.
-  if (desktop) {
-    const logsActive = route.kind !== "service";
-    const total = services.reduce((n, s) => n + s.errors, 0);
-    return wrap(
-      <div className="grid h-dvh grid-cols-[22rem_minmax(0,1fr)]">
-        <aside
-          className="flex min-h-0 flex-col overflow-y-auto border-r-[0.5px] border-line bg-card px-3 py-3"
-          aria-label="Services"
-        >
-          <div className="mb-3 flex h-(--control) items-center px-1">
-            <Brand />
-          </div>
-          <Health services={services} compact />
-          {stale}
-          <a
-            href="#/logs"
-            aria-current={logsActive ? "page" : undefined}
-            className={`mb-3 flex h-(--control) items-center justify-between rounded-(--radius-control) px-3 text-[13px] font-medium text-inherit no-underline ${logsActive ? "bg-accent/10" : "hover:bg-muted"}`}
-          >
-            All logs
-            {total > 0 && (
-              <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold">
-                <Lamp tone="bad" small />
-                {total} error{total === 1 ? "" : "s"}
-              </span>
-            )}
-          </a>
-          {list}
-        </aside>
-        <main className="flex min-h-0 flex-col overflow-y-auto px-6 py-5">
-          {selected ? (
-            <Detail s={selected} services={services} desktop />
-          ) : (
-            <AllLogs services={services} fill />
-          )}
-        </main>
-        <Dialogs />
-      </div>,
-    );
-  }
-
-  // Phone: one column and a tab bar at the bottom. The bar is for moving between sections only.
-  const tab = route.kind === "logs" ? "logs" : "services";
-  return wrap(
-    <div>
-      <main className="mx-auto max-w-160 px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[calc(var(--tabbar)+env(safe-area-inset-bottom)+24px)]">
-        <Tabs value={tab} onValueChange={(v) => go(v === "logs" ? "#/logs" : "#/")}>
-          {tab === "services" && !selected && (
-            <div className="pb-3">
-              <Brand />
-            </div>
-          )}
-          {tab === "services" && !selected && <Health services={services} />}
-          {stale}
-          <TabsPanel value="services">
-            {selected ? <Detail s={selected} services={services} desktop={false} /> : list}
-          </TabsPanel>
-          <TabsPanel value="logs">
-            <h1 className="title pt-6 pb-3 text-[34px]">Logs</h1>
-            <AllLogs services={services} />
-          </TabsPanel>
-          <TabsList
-            aria-label="Sections"
-            className="fixed inset-x-0 bottom-0 z-10 grid h-[calc(var(--tabbar)+env(safe-area-inset-bottom))] grid-cols-2 gap-0 rounded-none border-t-[0.5px] border-line bg-card pb-[env(safe-area-inset-bottom)]"
-          >
-            {TABS.map((t) => (
-              <TabsTab
-                key={t.id}
-                value={t.id}
-                className="flex h-(--tabbar) min-h-11 flex-col items-center justify-center gap-0.5 rounded-none border-0 bg-transparent p-0 text-[11px] font-semibold text-label-2 data-selected:text-accent"
-              >
-                <Icon>{t.icon}</Icon>
-                <span>{t.label}</span>
-              </TabsTab>
-            ))}
-          </TabsList>
-        </Tabs>
-      </main>
       <Dialogs />
-    </div>,
+    </EditorContext.Provider>
   );
 }
