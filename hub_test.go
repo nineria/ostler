@@ -590,3 +590,32 @@ func TestCountsStayRightAfterAResetAndOldLinesLeaving(t *testing.T) {
 		t.Fatalf("errors %d, want 0", e)
 	}
 }
+
+func TestWithoutAConfigAnEmptyOneIsCreated(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("OSTLER_CONFIG", "")
+	t.Chdir(t.TempDir())
+	p, err := configPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c, err := loadConfig(p); err != nil || len(c.Services) != 0 || p != filepath.Join(configDir(), "ostler.json") {
+		t.Fatalf("%s: %v", p, err)
+	}
+	mine := []byte(`{"root":"/tmp","services":[]}`)
+	os.WriteFile(p, mine, 0o644)
+	if again, _ := configPath(); again != p {
+		t.Fatalf("got %s", again)
+	}
+	if raw, _ := os.ReadFile(p); string(raw) != string(mine) {
+		t.Fatal("an existing config was overwritten")
+	}
+	os.WriteFile("ostler.json", mine, 0o644)
+	if here, _ := configPath(); here != "ostler.json" {
+		t.Fatalf("the one in this folder comes first, got %s", here)
+	}
+	t.Setenv("OSTLER_CONFIG", "/nowhere.json")
+	if named, _ := configPath(); named != "/nowhere.json" {
+		t.Fatalf("got %s", named)
+	}
+}

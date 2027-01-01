@@ -264,8 +264,11 @@ export function Overview({
             {headline(services, attention.length)}
           </h1>
           <p className="mt-1.5 mb-0 text-label-2">
-            {running} of {services.length} running
-            {host && ` on ${host.name}`}
+            {services.length > 0
+              ? `${running} of ${services.length} running${host ? ` on ${host.name}` : ""}`
+              : canEdit
+                ? "Add a dev server, a health check or a script, and Ostler looks after it."
+                : "Add your services to ostler.json, then restart Ostler."}
           </p>
         </div>
         {canEdit && (
@@ -275,7 +278,7 @@ export function Overview({
         )}
       </header>
       {attention.length > 0 && <Attention services={attention} />}
-      {desktop && (
+      {desktop && services.length > 0 && (
         <section aria-labelledby="services-h">
           <h2 id="services-h" className="section-title">
             Services

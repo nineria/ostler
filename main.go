@@ -36,16 +36,32 @@ func envOr(name, fallback string) string {
 
 func configDir() string { return expandHome("~/.config/ostler") }
 
-func configPath() string {
+// version is set when a release is built.
+var version = "dev"
+
+// configPath is OSTLER_CONFIG, or the first ostler.json found next to the binary, in this folder or in the
+// config folder. With none of them it creates an empty one there, to fill from the page.
+func configPath() (string, error) {
 	if p := getEnv("CONFIG"); p != "" {
-		return p
+		return p, nil
 	}
 	if exe, err := os.Executable(); err == nil {
 		if p := filepath.Join(filepath.Dir(exe), "ostler.json"); fileExists(p) {
-			return p
+			return p, nil
 		}
 	}
-	return "ostler.json"
+	if fileExists("ostler.json") {
+		return "ostler.json", nil
+	}
+	p := filepath.Join(configDir(), "ostler.json")
+	if fileExists(p) {
+		return p, nil
+	}
+	if err := os.MkdirAll(configDir(), 0o755); err != nil {
+		return "", err
+	}
+	log.Printf("no ostler.json found; created %s", p)
+	return p, writeFileAtomic(p, []byte("{\n  \"root\": \"~/\",\n  \"services\": []\n}\n"), 0o644)
 }
 
 func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }
@@ -81,7 +97,14 @@ func main() {
 		fmt.Fprintln(os.Stderr, "Saved. Every device has to sign in with it, and a running Ostler uses it from now on.")
 		return
 	}
-	cfgPath := configPath()
+	if len(os.Args) > 1 && os.Args[1] == "version" {
+		fmt.Println("ostler", version)
+		return
+	}
+	cfgPath, err := configPath()
+	if err != nil {
+		log.Fatalf("config: %v", err)
+	}
 	cfg, err := loadConfig(cfgPath)
 	if err != nil {
 		log.Fatalf("config: %v", err)

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Starts the built ./ostler with one service in an empty home, sets a password and checks that it all works.
+# Starts ./ostler with one service in an empty home, sets a password and checks that it all works.
 set -eu
 HOME=$(mktemp -d)
 export HOME OSTLER_CONFIG="$HOME/ostler.json" OSTLER_PORT=18090
