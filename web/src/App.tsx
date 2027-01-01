@@ -9,10 +9,11 @@ import {
 } from "@ui-sdk/react/alert-dialog";
 import { Toast, ToastAction, ToastDescription, ToastRegion, ToastTitle } from "@ui-sdk/react/toast";
 import { Activity } from "./Activity";
-import { needsAttention, type Service } from "./api";
+import { LoginError, needsAttention, type Locked, type Service } from "./api";
 import { Brand } from "./Brand";
 import { ContextMenu } from "./ContextMenu";
 import { ServiceEditor } from "./Editor";
+import { Account, Login } from "./Login";
 import { LogView } from "./Logs";
 import { Search, ServiceTree } from "./Nav";
 import { Overview } from "./Overview";
@@ -131,14 +132,23 @@ function AllLogs({ services, fill }: { services: Service[]; fill: boolean }) {
 
 export function App() {
   const [editing, setEditing] = useState<{ id?: string; group?: string } | null>(null);
-  const canEdit = useMeta().data?.canEdit === true;
-  const { data, isError } = useServices();
+  const meta = useMeta().data;
+  const canEdit = meta?.canEdit === true;
+  const { data, isError, error } = useServices();
   const [route] = useRoute();
   const desktop = useDesktop();
   const [starred, toggleStar] = useStarred();
   const [query, setQuery] = useState("");
   useSlashShortcut();
 
+  // Each retry clears the query's error for a moment; the form must not be rebuilt under your typing.
+  const [locked, setLocked] = useState<Locked | null>(null);
+  useEffect(() => {
+    if (error instanceof LoginError) setLocked(error.locked);
+    else if (data && !error) setLocked(null);
+  }, [data, error]);
+
+  if (locked) return <Login locked={locked} />;
   if (data === undefined) {
     return (
       <main className="mx-auto max-w-160 px-4 py-10">
@@ -170,6 +180,7 @@ export function App() {
       tab={desktop && route.kind === "service" ? route.tab : undefined}
     />
   );
+  const account = meta?.login ? <Account hasPassword={meta.login === "on"} /> : null;
   const heading = (text: string) => (
     <h1 className="title mt-0 mb-5 text-[30px] lg:text-[26px]">{text}</h1>
   );
@@ -248,6 +259,7 @@ export function App() {
             <nav aria-label="Services" className="-mx-3 min-h-0 flex-1 overflow-y-auto px-3 pb-4">
               {tree}
             </nav>
+            {account && <div className="-mt-4 border-t border-line py-2">{account}</div>}
           </aside>
           <main className="flex min-h-0 flex-col overflow-y-auto px-8 py-7">
             <div className="mx-auto flex w-full max-w-[72rem] flex-1 flex-col lg:min-h-0">
@@ -258,8 +270,9 @@ export function App() {
       ) : (
         <>
           <main className="mx-auto max-w-160 px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[calc(var(--tabbar)+env(safe-area-inset-bottom)+24px)]">
-            <div className="pb-4">
+            <div className="flex items-center justify-between pb-4">
               <Brand />
+              {account}
             </div>
             {content}
           </main>

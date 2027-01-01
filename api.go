@@ -103,6 +103,8 @@ type Hub struct {
 	urls []string
 	// usage is nil in tests that don't measure.
 	usage *Usage
+	// auth is nil when there is no login.
+	auth *Auth
 }
 
 // streamLogs sends a log's lines as server-sent events until the reader goes away.
@@ -326,6 +328,7 @@ func (h *Hub) routes(ui fs.FS) http.Handler {
 	}))
 
 	h.manageRoutes(mux)
+	h.authRoutes(mux)
 
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("ok")) })
 
@@ -348,5 +351,5 @@ func (h *Hub) routes(ui fs.FS) http.Handler {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		files.ServeHTTP(w, r)
 	})
-	return mux
+	return h.auth.guard(mux)
 }

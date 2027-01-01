@@ -5,6 +5,7 @@ package main
 import (
 	"embed"
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"log"
 	"net"
@@ -72,6 +73,14 @@ func serve(name string, binds []string, port int, h http.Handler) {
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "password" {
+		if err := passwordCommand(passwordPath()); err != nil {
+			fmt.Fprintln(os.Stderr, "ostler:", err)
+			os.Exit(1)
+		}
+		fmt.Fprintln(os.Stderr, "Saved. Every device has to sign in with it, and a running Ostler uses it from now on.")
+		return
+	}
 	cfgPath := configPath()
 	cfg, err := loadConfig(cfgPath)
 	if err != nil {
@@ -98,6 +107,15 @@ func main() {
 
 	hub := &Hub{items: map[string]item{}, usage: newUsage()}
 	hub.onChange = func() { saveDisabled(statePath, hub) }
+	// OSTLER_AUTH=0 is for a page that sits behind a proxy with its own login.
+	if getEnv("AUTH") == "0" {
+		log.Print("the login is off (OSTLER_AUTH=0)")
+	} else {
+		hub.auth = newAuth(passwordPath(), !loopbackOnly(binds))
+		if hub.auth.strict && !hub.auth.required() {
+			log.Print("others can reach this page and no password is set, so it stays closed until you set one")
+		}
+	}
 	// Editing from the page lets a request set a command, so it is on by default only when nothing but
 	// this machine can reach the hub. OSTLER_EDIT=1 or 0 overrides that.
 	canEdit := loopbackOnly(binds)
@@ -137,6 +155,13 @@ func main() {
 		log.Fatalf("OSTLER_PORT: %v", err)
 	}
 	hub.urls = accessURLs(binds, port)
+	if hub.auth != nil {
+		for _, b := range binds {
+			if b = strings.Trim(strings.TrimSpace(b), "[]"); loopbackOnly([]string{b}) || b == "0.0.0.0" || b == "::" {
+				hub.auth.page = "http://localhost:" + strconv.Itoa(port)
+			}
+		}
+	}
 	go hub.sampleLoop()
 	serve("hub", binds, port, hub.routes(ui))
 	log.Printf("open Ostler in your browser: %s", strings.Join(hub.urls, "  or  "))

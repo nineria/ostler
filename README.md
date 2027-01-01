@@ -59,7 +59,7 @@ dashboard to babysit. You add and edit your services in the page, or in one JSON
 
 ## Quick start
 
-You need Go 1.22 or newer, Node 20 or newer, and [pnpm](https://pnpm.io).
+You need Go 1.24 or newer, Node 20 or newer, and [pnpm](https://pnpm.io).
 
 ```bash
 git clone https://github.com/nineria/ostler.git && cd ostler
@@ -140,6 +140,7 @@ See [`ostler.example.json`](ostler.example.json) for a complete example.
 | `OSTLER_PROXIES` | none | `PORT=URL,...` also serves other local pages on Ostler's addresses, for example `8082=http://127.0.0.1:8081`. |
 | `OSTLER_UI` | built in | Serve the page from a folder, so you can rebuild it without restarting Ostler. |
 | `OSTLER_EDIT` | on for loopback only | `1` allows editing services from the page on any bind address, `0` turns it off. |
+| `OSTLER_AUTH` | on | `0` turns the login off, for a page behind a proxy that has its own. |
 | `OSTLER_HOSTS` | none | Extra host names the page may be opened with while editing is on, for example a VPN name. The bind addresses and `localhost` are always allowed. |
 | `OSTLER_STATE` | `~/.config/ostler/state.json` | Remembers which services you disabled. |
 
@@ -151,30 +152,47 @@ Listen on your VPN address as well as localhost (Tailscale, NetBird, WireGuard a
 OSTLER_BIND=127.0.0.1,100.64.0.12 ./ostler
 ```
 
-Then open `http://100.64.0.12:8090` on a device on the same VPN. If the VPN name resolves to both IPv4 and
+First open <http://localhost:8090> on the computer that runs Ostler and choose a password. Until you do, the
+page stays closed.
+
+Then open `http://100.64.0.12:8090` on a device on the same VPN and sign in. If the VPN name resolves to both IPv4 and
 IPv6, add the IPv6 address to `OSTLER_BIND` too.
 
 ## Security
 
-**There is no login.** Anyone who can reach the port can restart, stop or disable your services and
-run the buttons you configured. So:
+**One password protects everything.** Whoever has it can restart, stop or disable your services and, with
+editing on, run any command as you. There are no separate users. So:
 
+- Choose it at `http://localhost:8090` on the computer that runs Ostler; no other device can set the first
+  one. Change it later under **Account**, which signs your other devices out. It is stored as a salted hash in
+  `~/.config/ostler/password.json`.
+- On a server without a browser, or if you forgot the password, run `./ostler password` there. A running
+  Ostler uses the new one at once.
+- Once a password is set, every address asks for it, `localhost` included. Without one, Ostler works as
+  before if it listens on this machine alone, and refuses every request if others can reach it. A proxy on
+  the same machine makes a loopback-only Ostler reachable too. Ostler notices most proxies by the headers they
+  add, but nginx adds none by default, so set a password before you put one in front.
+- A device stays signed in for 30 days after its last use. Signing out clears that browser only; if a
+  session may have been stolen, set the password again.
+- After 5 wrong passwords an address has to wait, from 30 seconds up to 15 minutes. Behind a proxy everyone
+  shares the proxy's address, so they share the wait; devices that are signed in aren't affected.
+- Scripts can send the password instead: `Authorization: Bearer <password>`.
 - It listens on `127.0.0.1` only unless you say otherwise. Add only addresses you trust, such as a VPN
   interface. Never put it on the open internet.
+- The login doesn't cover `OSTLER_PROXIES`: those pages need a login of their own.
 - Commands come from `ostler.json`. A request can add or change one only through the editing routes, which
   are off unless Ostler listens on this machine alone (or you set `OSTLER_EDIT=1`). With editing on,
-  anyone who can reach the port can run any command as you, so turn it on for a VPN address only if you
-  trust everything on that VPN, or keep `OSTLER_EDIT=0` there.
+  anyone with the password can run any command as you. `OSTLER_EDIT=0` turns editing off.
 - Actions need an `X-Ostler: 1` header, which a web page open in your browser cannot send to another
   origin. To stop DNS rebinding, every route (actions, logs and editing) also checks the `Host` header
   against the bind addresses and `OSTLER_HOSTS` and refuses a foreign `Origin`. That check is always on
   for the editing routes; for the other routes it is on when Ostler listens on this machine alone, or when
-  `OSTLER_HOSTS` is set. Listening on a LAN or VPN address without `OSTLER_HOSTS` leaves actions and logs
-  open to anyone who can reach the port, as said above.
+  `OSTLER_HOSTS` is set. The login is asked for either way.
 - Give every `process` a `port` or a `ready` URL. The services run in their own process groups, so if Ostler
   is killed hard they keep running; a service with a `port` is then shown as blocked, but one without it
   would be started a second time.
-- There is no TLS. Use a VPN, or put it behind a reverse proxy that adds TLS and a login.
+- There is no TLS, so over plain `http` the password can be read on the way. Use a VPN, or put Ostler behind a
+  reverse proxy that adds TLS.
 
 Treat `ostler.json` like a shell script, because it is one, and the page can now edit it.
 
@@ -229,7 +247,7 @@ The page is React with Tailwind, TanStack Query and [ui-sdk](https://ui-sdk.dev)
 ## What it is not
 
 It has no resource dependencies or start order, no snapshots, no Kubernetes or container support, no
-authentication, and no notifications of its own. Use a monitor such as Uptime Kuma (a push monitor), fed by the
+user accounts, and no notifications of its own. Use a monitor such as Uptime Kuma (a push monitor), fed by the
 heartbeat, for alerts.
 
 ## License
