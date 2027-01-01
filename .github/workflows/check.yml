@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  check:
+  test: # main only accepts a merge when "test (ubuntu-latest)" and "test (macos-latest)" pass
     strategy:
       fail-fast: false
       matrix:
