@@ -8,16 +8,25 @@
 
 Run, watch and restart your dev servers from one page, on your PC or your phone.
 
-One Go binary · about 17 MB of memory · no Kubernetes, no accounts
+macOS and Linux · one small binary · under 20 MB of memory · no Kubernetes, no cloud account
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-b9461a.svg)](LICENSE)
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/desktop-dark.png">
-  <img src="docs/screenshots/desktop-light.png" alt="Ostler: the grouped service list in the sidebar, and the selected service with its status, actions, key facts and a live, filterable log" width="900">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/overview-dark.png">
+  <img src="docs/screenshots/overview-light.png" alt="The Overview page: one service that needs a look, a table of every service with its status, CPU and memory, and graphs of the whole machine" width="900">
 </picture>
 
-<sub>The demo services in <a href="examples/demo">examples/demo</a>, in light and dark. On a phone the same page becomes one column with a tab bar.</sub>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/log-dark.png">
+  <img src="docs/screenshots/log-light.png" alt="The page of one service, with its status, actions and a live log that can be filtered" width="72%">
+</picture>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/phone-dark.png">
+  <img src="docs/screenshots/phone-light.png" alt="The Overview page on a phone, in one column with a tab bar" width="21%">
+</picture>
+
+<sub>The demo services in <a href="examples/demo">examples/demo</a>: the overview, one service with its log, and the same page on a phone.</sub>
 
 </div>
 
@@ -41,7 +50,7 @@ dashboard to babysit. You add and edit your services in the page, or in one JSON
   heartbeat to another monitor (Uptime Kuma, healthchecks.io) when it does.
 - **Buttons.** Restart a remote service, turn something on or off, run a script. Anything risky asks first.
 - **Logs.** Per-service and combined logs with build and runtime sources, error and warning levels
-  (guessed from the text), a text or `/regex/` filter with highlighting, Follow, Clear and Copy.
+  (guessed from the text), and a text or `/regex/` filter with highlighting.
 - **Manage services in the page.** Add, edit and delete services from the browser, with a form for each
   kind. Saving writes `ostler.json` and restarts only that service. See
   [Manage services in the page](#manage-services-in-the-page).
@@ -51,6 +60,9 @@ dashboard to babysit. You add and edit your services in the page, or in one JSON
   measured, because its work happens outside the processes Ostler starts.
 - **Activity.** What you did and what Ostler did by itself (builds, crashes, failed checks), with the result.
   The same failure in a row is one entry with a count.
+- **History that survives a restart.** Logs, activity and a day of usage are saved on your machine.
+- **A password.** You choose it in the page, and each device stays signed in. Until you set one, other devices
+  can't open the page. See [Security](#security).
 - **Responsive page.** A sidebar with your services by group, kind or status on a PC; a single column with a
   tab bar on a phone.
   Every service has a status mark with its own shape (circle, triangle, square, ring), so the state reads
@@ -70,7 +82,8 @@ Open <http://127.0.0.1:8090> and press **New service**. Your services are saved 
 `~/.config/ostler/ostler.json`.
 
 If you download it in a browser instead, macOS blocks it, because it isn't signed by Apple. Use the command
-above. [Each release](https://github.com/nineria/ostler/releases) also has a `checksums.txt`.
+above. To update, run the first line again where you ran it before, then restart Ostler; your services and password stay.
+[Each release](https://github.com/nineria/ostler/releases) also has a `checksums.txt`.
 
 ### Build it yourself
 
@@ -94,7 +107,7 @@ OSTLER_CONFIG=examples/demo/ostler.json ./ostler
 
 ## Manage services in the page
 
-On a PC, open the page and press **New service**. Pick a kind (process, check or task), fill in the form
+Open the page and press **New service**. Pick a kind (process, check or task), fill in the form
 and save. Select a service and use **Edit** or **Delete** to change it.
 
 - Saving writes `ostler.json` (atomically) and restarts only that service. Its log history is kept, and a
@@ -183,8 +196,8 @@ editing on, run any command as you. There are no separate users. So:
   `~/.config/ostler/password.json`.
 - On a server without a browser, or if you forgot the password, run `./ostler password` there. A running
   Ostler uses the new one at once.
-- Once a password is set, every address asks for it, `localhost` included. Without one, Ostler works as
-  before if it listens on this machine alone, and refuses every request if others can reach it. A proxy on
+- Once a password is set, every address asks for it, `localhost` included. Without one, Ostler is open
+  to this machine if it listens on this machine alone, and refuses every request if others can reach it. A proxy on
   the same machine makes a loopback-only Ostler reachable too. Ostler notices most proxies by the headers they
   add, but nginx adds none by default, so set a password before you put one in front.
 - A device stays signed in for 30 days after its last use. Signing out clears that browser only; if a
@@ -256,7 +269,7 @@ OSTLER_UI=web/dist ./ostler          # serve the page from disk, then rebuild it
 cd web && pnpm run build
 ```
 
-Open pull requests against `develop` and run `make check` locally first; GitHub runs it on Linux and macOS too. React 👍 to the "PR opened" message in Telegram to squash-merge it (👎 leaves it open).
+Open pull requests against `develop` and run `make check` locally first; GitHub runs it on Linux and macOS too.
 `develop` reaches `main` by a pull request merged by hand.
 
 To publish a release, push a tag such as `v0.1.0`. GitHub builds the downloads, tests one and publishes them.
