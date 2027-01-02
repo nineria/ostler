@@ -224,9 +224,11 @@ editing on, run any command as you. There are no separate users. So:
 
 Treat `ostler.json` like a shell script, because it is one, and the page can now edit it.
 
-## Run it at login
+## Start it automatically
 
-On macOS, a launch agent works. Put the binary and config somewhere stable and create
+### macOS
+
+A launch agent works. Put the binary and config somewhere stable and create
 `~/Library/LaunchAgents/dev.ostler.plist`:
 
 ```xml
@@ -243,6 +245,40 @@ On macOS, a launch agent works. Put the binary and config somewhere stable and c
 
 Load it with `launchctl load ~/Library/LaunchAgents/dev.ostler.plist`. Ostler adds the usual tool folders
 (Homebrew, Cargo, Go) to the `PATH` it gives your commands, because launchd starts with a short one.
+
+### Linux
+
+With systemd, which most distributions use, a user service works. This one expects the download in your home
+folder; if yours is elsewhere, change the path. Create `~/.config/systemd/user/ostler.service`:
+
+```ini
+[Unit]
+Description=Ostler
+
+[Service]
+ExecStart=%h/ostler/ostler
+Environment=OSTLER_BIND=127.0.0.1
+Restart=always
+RestartSec=5
+# Ostler stops its own services, so only Ostler gets the signal.
+KillMode=mixed
+
+[Install]
+WantedBy=default.target
+```
+
+If Ostler is already running, stop it first. Then turn the service on:
+
+```bash
+systemctl --user daemon-reload
+systemctl --user enable --now ostler
+sudo loginctl enable-linger "$USER"   # start at boot and keep running after you log out
+```
+
+`systemctl --user restart ostler` restarts it, for example after an update, and
+`journalctl --user -u ostler` shows what Ostler itself says. Commands get systemd's short `PATH` plus the
+same tool folders as above. For tools installed elsewhere, such as Node from nvm, add their folder under
+`[Service]`: `Environment=PATH=%h/.nvm/versions/node/v24.0.0/bin:/usr/local/bin:/usr/bin:/bin`.
 
 ## How it works
 
