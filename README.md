@@ -294,8 +294,8 @@ same tool folders as above. For tools installed elsewhere, such as Node from nvm
   activity are saved every 2 seconds and usage every 5 minutes, which is the most a hard crash can lose.
   Logs can hold secrets that a service prints; `OSTLER_HISTORY=0` keeps everything in memory instead.
 - Usage comes from `ps` every 5 seconds. It adds up a service's process, its group and everything they
-  started. Memory is resident memory, so what macOS has compressed isn't counted. On Linux `ps` reports
-  CPU averaged over each process's life, so the CPU numbers there react slowly. The list of what uses the
+  started. Memory is resident memory, so what macOS has compressed isn't counted. On Linux
+  the CPU comes from `/proc`, because `ps` averages it over each process's life there. The list of what uses the
   most reads program names only, never their arguments, which can hold secrets. Memory that an app's
   processes share is counted once for each of them.
 - The page polls `/api/services` every 3 seconds while it is visible, and streams logs with server-sent

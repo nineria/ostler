@@ -50,7 +50,8 @@ func TestTopUseGroupsByServiceAndApp(t *testing.T) {
 21 20 20 2 300 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer)
 30 1 30 0 50 node
 40 1 40 90 1 -zsh
-50 1 50 0 2 /usr/sbin/idle`)
+50 1 50 0 2 /usr/sbin/idle
+60 2 0 99 0 kworker/0:1-events`)
 	_, _, tree := treeUse(ps, 10)
 	owner := map[int]string{}
 	for pid := range tree {
@@ -65,6 +66,22 @@ func TestTopUseGroupsByServiceAndApp(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestRecentCPUIsSinceTheLastSample(t *testing.T) {
+	ticks, ok := statTicks("7 (a b) c) R 1 7 7 0 -1 4194304 100 0 0 0 700 50 0 0 20 0 1 0 5 1000 10")
+	if !ok || ticks != 750 {
+		t.Fatalf("ticks %d %v", ticks, ok)
+	}
+	if _, ok := statTicks(""); ok {
+		t.Fatal("an ended process has no ticks")
+	}
+	ps := []proc{{pid: 7, cpu: 3}, {pid: 8, cpu: 40}, {pid: 9, cpu: 5}}
+	recentCPU(ps, map[int]int64{7: 750, 8: 200, 9: 10}, map[int]int64{7: 250, 9: 900}, 5)
+	// 8 is new, and 9 is a new process that got an old number.
+	if ps[0].cpu != 100 || ps[1].cpu != 40 || ps[2].cpu != 5 {
+		t.Fatalf("got %+v", ps)
 	}
 }
 
@@ -108,7 +125,7 @@ func TestSampleMeasuresThisProcessAndForgetsDeletedServices(t *testing.T) {
 		t.Fatalf("use %+v host %+v", v.Use, h)
 	}
 	_ = u.sample(nil, nil)
-	if len(u.History("me", false)) != 0 || len(u.History("", false)) != 2 {
+	if len(u.History("me", false)) != 0 {
 		t.Fatal("wrong history")
 	}
 }
@@ -141,7 +158,7 @@ func TestActionsReachTheTaskLogAndNewRoutesCheckTheHost(t *testing.T) {
 	if b := do("GET", "/api/tasks", "localhost").Body.String(); !strings.Contains(b, `"service":"tasklog","what":"Stop","by":"you"`) {
 		t.Fatalf("no task: %s", b)
 	}
-	for _, p := range []string{"/api/tasks", "/api/usage", "/api/services/tasklog/usage"} {
+	for _, p := range []string{"/api/tasks", "/api/services/tasklog/usage"} {
 		if c := do("GET", p, "localhost").Code; c != http.StatusOK {
 			t.Errorf("%s: %d", p, c)
 		}

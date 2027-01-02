@@ -29,7 +29,7 @@ export type Service = {
   use?: Sample;
 };
 
-/** CPU is a percentage: of one core for a service, of the whole machine for the host. Memory is bytes. */
+/** What a service uses: CPU as a percentage of one core, memory in bytes. */
 export type Sample = { t: number; cpu: number; mem: number };
 
 export type Host = {
