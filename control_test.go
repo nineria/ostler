@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -42,6 +43,50 @@ func TestTreeUseCountsGroupAndDescendantsOnce(t *testing.T) {
 	}
 }
 
+func TestRecentCPUIsSinceTheLastSample(t *testing.T) {
+	ticks, ok := statTicks("7 (a b) c) R 1 7 7 0 -1 4194304 100 0 0 0 700 50 0 0 20 0 1 0 5 1000 10")
+	if !ok || ticks != 750 {
+		t.Fatalf("ticks %d %v", ticks, ok)
+	}
+	if _, ok := statTicks(""); ok {
+		t.Fatal("an ended process has no ticks")
+	}
+	ps := []proc{{pid: 7, cpu: 3}, {pid: 8, cpu: 40}, {pid: 9, cpu: 5}}
+	recentCPU(ps, map[int]int64{7: 750, 8: 200, 9: 10}, map[int]int64{7: 250, 9: 900}, 5)
+	// 8 is new, and 9 is a new process that got an old number.
+	if ps[0].cpu != 100 || ps[1].cpu != 40 || ps[2].cpu != 5 {
+		t.Fatalf("got %+v", ps)
+	}
+}
+
+func TestTogetherLinesUpTheServices(t *testing.T) {
+	u := newUsage()
+	u.host.CPUs = 10
+	u.services["early"] = &series{}
+	for _, s := range []Sample{{600, 10, 100}, {605, 30, 300}, {635, 50, 500}} {
+		u.services["early"].add(s)
+	}
+	u.services["late"] = &series{}
+	u.services["late"].add(Sample{635, 200, 50}) // two cores of ten
+	got := u.Together(false)
+	want := Together{
+		T: []int64{600, 630}, Step: 30,
+		Services: map[string]Lines{
+			"early": {[]float64{2, 5}, []int64{200, 500}},
+			"late":  {[]float64{0, 20}, []int64{0, 50}},
+		},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v", got)
+	}
+	if h := u.History("late", false); len(h) != 1 || h[0].CPU != 20 || u.services["late"].fine[0].CPU != 200 {
+		t.Fatalf("history %+v", h)
+	}
+	if d := u.Together(true); d.T == nil || len(d.T) != 0 {
+		t.Fatalf("a day without points: %+v", d)
+	}
+}
+
 func TestParseVMStat(t *testing.T) {
 	out := "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages purgeable:      10.\n\"Translation faults\":  5.\nAnonymous pages:      100.\nPages wired down:      20.\nPages occupied by compressor:  30.\n"
 	if got := parseVMStat(out); got != 140*16384 {
@@ -75,7 +120,7 @@ func TestSampleMeasuresThisProcessAndForgetsDeletedServices(t *testing.T) {
 		t.Fatalf("use %+v host %+v", v.Use, h)
 	}
 	_ = u.sample(nil, nil)
-	if len(u.History("me", false)) != 0 || len(u.History("", false)) != 2 {
+	if len(u.History("me", false)) != 0 {
 		t.Fatal("wrong history")
 	}
 }

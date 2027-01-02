@@ -10,12 +10,12 @@ import {
   needsAttention,
   percent,
   reasonOf,
+  share,
   statusOf,
   type Host,
-  type Range,
   type Service,
 } from "./api";
-import { RangePicker, UsageCharts } from "./Chart";
+import { ServiceCharts } from "./ServiceCharts";
 import { matches } from "./Nav";
 import {
   Lamp,
@@ -86,7 +86,7 @@ const COLUMNS: { key: Key; label: string; value: (s: Service) => number | string
 ];
 
 /** All services in one table: sort by a column, tick several and act on them together. */
-function ServiceTable({ services }: { services: Service[] }) {
+function ServiceTable({ services, host }: { services: Service[]; host?: Host }) {
   const [sort, setSort] = useState<{ key: Key; flip: boolean } | null>(null);
   const [ticked, setTicked] = useState<Set<string>>(new Set());
   const bulk = useBulk();
@@ -220,8 +220,15 @@ function ServiceTable({ services }: { services: Service[] }) {
                   <td className="num text-right" title={why}>
                     {s.use ? percent(s.use.cpu) : <span className="text-label-2">{missing}</span>}
                   </td>
-                  <td className="num text-right" title={why}>
-                    {s.use ? bytes(s.use.mem) : <span className="text-label-2">{missing}</span>}
+                  <td className="num text-right whitespace-nowrap" title={why}>
+                    {s.use && host ? (
+                      <>
+                        {share(s.use.mem, host.memTotal)}{" "}
+                        <span className="text-label-2">({bytes(s.use.mem)})</span>
+                      </>
+                    ) : (
+                      <span className="text-label-2">{missing}</span>
+                    )}
                   </td>
                   <td className="num text-right whitespace-nowrap">
                     {s.kind === "task" || s.disabled ? "–" : ago(s.since)}
@@ -251,7 +258,6 @@ export function Overview({
   query: string;
   desktop: boolean;
 }) {
-  const [range, setRange] = useState<Range>("hour");
   const canEdit = useMeta().data?.canEdit === true;
   const openEditor = useEditor();
   const attention = services.filter(needsAttention);
@@ -283,22 +289,16 @@ export function Overview({
           <h2 id="services-h" className="section-title">
             Services
           </h2>
-          <ServiceTable services={services.filter((s) => matches(s, query))} />
+          <ServiceTable services={services.filter((s) => matches(s, query))} host={host} />
         </section>
       )}
       {host && (
-        <section aria-labelledby="host-h">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-            <h2 id="host-h" className="section-title m-0!">
-              This machine
-            </h2>
-            <RangePicker range={range} setRange={setRange} />
-          </div>
-          <UsageCharts range={range} memTotal={host.memTotal} cpu={host.cpu} mem={host.mem} />
-          <div className="card mt-4 p-4">
+        <div className="grid gap-4">
+          <ServiceCharts host={host} services={services} />
+          <div className="card p-4">
             <Disk host={host} />
           </div>
-        </section>
+        </div>
       )}
       <section aria-labelledby="recent-h">
         <div className="flex items-baseline justify-between">

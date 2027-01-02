@@ -14,7 +14,7 @@ macOS and Linux · one small binary · under 20 MB of memory · no Kubernetes, n
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/overview-dark.png">
-  <img src="docs/screenshots/overview-light.png" alt="The Overview page: one service that needs a look, a table of every service with its status, CPU and memory, and graphs of the whole machine" width="900">
+  <img src="docs/screenshots/overview-light.png" alt="The Overview page: one service that needs a look, a table of every service with its status, CPU and memory, and a colored chart of what the services use" width="900">
 </picture>
 
 <picture>
@@ -54,10 +54,10 @@ dashboard to babysit. You add and edit your services in the page, or in one JSON
 - **Manage services in the page.** Add, edit and delete services from the browser, with a form for each
   kind. Saving writes `ostler.json` and restarts only that service. See
   [Manage services in the page](#manage-services-in-the-page).
-- **Overview.** One page that says what needs a look, lists every service in a sortable table, and shows the
-  machine's CPU, memory and disk. Tick several services to start, restart or stop them together.
-- **Usage.** CPU and memory per service, over the last hour or day. A service that runs in Docker isn't
-  measured, because its work happens outside the processes Ostler starts.
+- **Overview.** One page that says what needs a look, lists every service in a sortable table, and charts
+  what your services use, each in its own color. Tick several services to start, restart or stop them together.
+- **Usage.** CPU and memory per service, over the last hour or day, as a share of the whole computer.
+  A service that runs in Docker isn't measured, because its work happens outside the processes Ostler starts.
 - **Activity.** What you did and what Ostler did by itself (builds, crashes, failed checks), with the result.
   The same failure in a row is one entry with a count.
 - **History that survives a restart.** Logs, activity and a day of usage are saved on your machine.
@@ -294,8 +294,9 @@ same tool folders as above. For tools installed elsewhere, such as Node from nvm
   activity are saved every 2 seconds and usage every 5 minutes, which is the most a hard crash can lose.
   Logs can hold secrets that a service prints; `OSTLER_HISTORY=0` keeps everything in memory instead.
 - Usage comes from `ps` every 5 seconds. It adds up a service's process, its group and everything they
-  started. Memory is resident memory, so what macOS has compressed isn't counted. On Linux `ps` reports
-  CPU averaged over each process's life, so the CPU numbers there react slowly.
+  started. Memory is resident memory, so what macOS has compressed isn't counted. On Linux
+  the CPU comes from `/proc`, because `ps` averages it over each process's life there. Memory that a
+  service's processes share is counted once for each of them.
 - The page polls `/api/services` every 3 seconds while it is visible, and streams logs with server-sent
   events.
 

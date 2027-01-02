@@ -29,7 +29,7 @@ export type Service = {
   use?: Sample;
 };
 
-/** CPU is a percentage: of one core for a service, of the whole machine for the host. Memory is bytes. */
+/** What a service uses: CPU as a percentage of the whole machine, memory in bytes. */
 export type Sample = { t: number; cpu: number; mem: number };
 
 export type Host = {
@@ -126,13 +126,21 @@ export const getTasks = async () => (await get<{ tasks: Task[] }>("tasks")).task
 
 export type Range = "hour" | "day";
 
-/** The usage history of a service, or of the machine without an id. */
-export const getUsage = async (range: Range, id?: string) =>
-  (
-    await get<{ samples: Sample[] }>(
-      `${id ? `services/${encodeURIComponent(id)}/` : ""}usage?range=${range}`,
-    )
-  ).samples;
+/** The usage history of a service. */
+export const getUsage = async (range: Range, id: string) =>
+  (await get<{ samples: Sample[] }>(`services/${encodeURIComponent(id)}/usage?range=${range}`))
+    .samples;
+
+export type Lines = { cpu: number[]; mem: number[] };
+
+/** The services at the same points in time. CPU is a percentage of the whole machine. */
+export type Together = {
+  t: number[];
+  step: number;
+  services: Record<string, Lines>;
+};
+
+export const getTogether = (range: Range) => get<Together>(`usage?range=${range}`);
 
 export type ActionResult = { ok: boolean; output?: string; error?: string };
 
@@ -242,7 +250,11 @@ export function bytes(n: number): string {
   return `${Math.round(n / 1024 ** 2)} MB`;
 }
 
-export const percent = (n: number) => `${n > 0 && n < 10 ? n.toFixed(1) : Math.round(n)}%`;
+export const percent = (n: number) =>
+  n > 0 && n < 0.05 ? "<0.1%" : `${n > 0 && n < 9.95 ? n.toFixed(1) : Math.round(n)}%`;
+
+/** Memory as a share of the whole machine, like CPU. */
+export const share = (mem: number, total: number) => percent(total ? (mem / total) * 100 : 0);
 
 /** Why a service needs a look, in a few words. */
 export function reasonOf(s: Service): string {
