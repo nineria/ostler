@@ -2,6 +2,11 @@ import { useState } from "react";
 import { Button } from "@ui-sdk/react/button";
 import { Checkbox, CheckboxIndicator } from "@ui-sdk/react/checkbox";
 import { Meter, MeterIndicator, MeterLabel, MeterTrack } from "@ui-sdk/react/meter";
+import {
+  SegmentedControl,
+  SegmentedControlIndicator,
+  SegmentedControlItem,
+} from "@ui-sdk/react/segmented-control";
 import { Activity } from "./Activity";
 import {
   ago,
@@ -12,10 +17,8 @@ import {
   reasonOf,
   statusOf,
   type Host,
-  type Range,
   type Service,
 } from "./api";
-import { RangePicker, UsageCharts } from "./Chart";
 import { matches } from "./Nav";
 import {
   Lamp,
@@ -70,6 +73,79 @@ function Disk({ host }: { host: Host }) {
         <MeterIndicator />
       </MeterTrack>
     </Meter>
+  );
+}
+
+/** What uses the most CPU or memory on this machine: the services by name, everything else by app. */
+function TopUse({ host, services }: { host: Host; services: Service[] }) {
+  const [by, setBy] = useState<"cpu" | "mem">("cpu");
+  const rows = [...host.top].sort((a, b) => b[by] - a[by]).slice(0, 8);
+  const names = new Map(services.map((s) => [s.id, s.name]));
+  return (
+    <>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 id="host-h" className="section-title m-0!">
+            Using the most
+          </h2>
+          <p className="num mt-0.5 mb-0 text-[13px] text-label-2">
+            {percent(host.cpu)} of all CPU and {bytes(host.mem)} of {bytes(host.memTotal)} memory in
+            use. In the list, 100% CPU is one core.
+          </p>
+        </div>
+        <SegmentedControl
+          aria-label="Sort by"
+          value={by}
+          onValueChange={(v) => setBy(v as "cpu" | "mem")}
+          className="w-auto"
+        >
+          <SegmentedControlIndicator />
+          <SegmentedControlItem value="cpu">CPU</SegmentedControlItem>
+          <SegmentedControlItem value="mem">Memory</SegmentedControlItem>
+        </SegmentedControl>
+      </div>
+      <div className="card overflow-hidden">
+        <table className="services" aria-labelledby="host-h">
+          <thead>
+            <tr>
+              <th>Name</th>
+              <th className="text-right">CPU</th>
+              <th className="text-right">Memory</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((g) => (
+              <tr key={g.service ? `service:${g.service}` : `app:${g.name}`}>
+                <td className="py-2! break-words">
+                  {g.service ? (
+                    <a href={serviceHref(g.service)} className="mr-2 font-semibold text-inherit">
+                      {names.get(g.service) ?? g.service}
+                    </a>
+                  ) : (
+                    <span className="mr-2">{g.name}</span>
+                  )}
+                  <span className="inline-block text-[13px] text-label-2">
+                    {[g.service && "Service", g.count > 1 && `${g.count} processes`]
+                      .filter(Boolean)
+                      .join(", ")}
+                  </span>
+                </td>
+                <td
+                  className={`num text-right whitespace-nowrap ${by === "cpu" ? "font-semibold" : "text-label-2"}`}
+                >
+                  {percent(g.cpu)}
+                </td>
+                <td
+                  className={`num text-right whitespace-nowrap ${by === "mem" ? "font-semibold" : "text-label-2"}`}
+                >
+                  {bytes(g.mem)}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </>
   );
 }
 
@@ -251,7 +327,6 @@ export function Overview({
   query: string;
   desktop: boolean;
 }) {
-  const [range, setRange] = useState<Range>("hour");
   const canEdit = useMeta().data?.canEdit === true;
   const openEditor = useEditor();
   const attention = services.filter(needsAttention);
@@ -288,13 +363,7 @@ export function Overview({
       )}
       {host && (
         <section aria-labelledby="host-h">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-            <h2 id="host-h" className="section-title m-0!">
-              This machine
-            </h2>
-            <RangePicker range={range} setRange={setRange} />
-          </div>
-          <UsageCharts range={range} memTotal={host.memTotal} cpu={host.cpu} mem={host.mem} />
+          <TopUse host={host} services={services} />
           <div className="card mt-4 p-4">
             <Disk host={host} />
           </div>

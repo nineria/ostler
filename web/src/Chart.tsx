@@ -201,25 +201,23 @@ export function RangePicker({ range, setRange }: { range: Range; setRange: (r: R
 
 const GB = 1024 ** 3;
 
-/** CPU and memory, side by side. Without an id it is the whole machine, whose axes end at what it has. */
+/** What a service used over time: CPU and memory, side by side. */
 export function UsageCharts({
   range,
   id,
-  memTotal,
   cpu,
   mem,
 }: {
   range: Range;
-  id?: string;
-  memTotal?: number;
+  id: string;
   cpu?: number;
   mem?: number;
 }) {
   const { data = [], isPlaceholderData } = useQuery({
-    queryKey: ["usage", id ?? "", range],
+    queryKey: ["usage", id, range],
     queryFn: () => getUsage(range, id),
     refetchInterval: range === "hour" ? 5000 : 60000,
-    placeholderData: (prev, q) => (q?.queryKey[1] === (id ?? "") ? prev : undefined),
+    placeholderData: (prev, q) => (q?.queryKey[1] === id ? prev : undefined),
   });
   const peakCpu = Math.max(0, ...data.map((s) => s.cpu));
   const peakMem = Math.max(0, ...data.map((s) => s.mem));
@@ -228,18 +226,18 @@ export function UsageCharts({
     {
       title: "CPU",
       now: cpu === undefined ? "–" : percent(cpu),
-      note: id ? "100% is one core" : `Peak ${percent(peakCpu)}`,
+      note: "100% is one core",
       pick: (s: Sample) => s.cpu,
       format: percent,
-      top: id ? Math.max(10, ceiling(peakCpu, 1)) : 100,
+      top: Math.max(10, ceiling(peakCpu, 1)),
     },
     {
       title: "Memory",
       now: mem === undefined ? "–" : bytes(mem),
-      note: memTotal ? `of ${bytes(memTotal)}` : `Peak ${bytes(peakMem)}`,
+      note: `Peak ${bytes(peakMem)}`,
       pick: (s: Sample) => s.mem,
       format: bytes,
-      top: memTotal || ceiling(peakMem, memUnit),
+      top: ceiling(peakMem, memUnit),
     },
   ];
   return (

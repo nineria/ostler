@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -35,10 +36,35 @@ func TestTaskLogFoldsARepeatedFailureAndStaysBounded(t *testing.T) {
 }
 
 func TestTreeUseCountsGroupAndDescendantsOnce(t *testing.T) {
-	ps := parsePS("10 1 10 1.5 100\n11 10 10 2 100\n12 11 12 3 100\n13 1 10 4 100\n99 1 99 50 900\nbad line\n")
-	cpu, mem := treeUse(ps, 10)
+	ps := parsePS("10 1 10 1.5 100 sh\n11 10 10 2 100 a\n12 11 12 3 100 b\n13 1 10 4 100 c\n99 1 99 50 900 d\nbad line\n")
+	cpu, mem, _ := treeUse(ps, 10)
 	if cpu != 10.5 || mem != 400*1024 {
 		t.Fatalf("cpu %v mem %v", cpu, mem)
+	}
+}
+
+func TestTopUseGroupsByServiceAndApp(t *testing.T) {
+	ps := parsePS(`10 1 10 5 100 /bin/sh
+11 10 10 5 100 node
+20 1 20 1 300 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
+21 20 20 2 300 /Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer)
+30 1 30 0 50 node
+40 1 40 90 1 -zsh
+50 1 50 0 2 /usr/sbin/idle`)
+	_, _, tree := treeUse(ps, 10)
+	owner := map[int]string{}
+	for pid := range tree {
+		owner[pid] = "web"
+	}
+	got := topUse(ps, owner, 2)
+	want := []Group{
+		{Name: "Google Chrome", Count: 2, CPU: 3, Mem: 600 * 1024},
+		{Service: "web", Count: 2, CPU: 10, Mem: 200 * 1024},
+		{Name: "zsh", Count: 1, CPU: 90, Mem: 1024},
+		{Name: "node", Count: 1, CPU: 0, Mem: 50 * 1024},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v", got)
 	}
 }
 
@@ -67,6 +93,13 @@ func TestSampleMeasuresThisProcessAndForgetsDeletedServices(t *testing.T) {
 	u := newUsage()
 	if err := u.sample(map[string]int{"me": os.Getpid()}, map[string]bool{"me": true}); err != nil {
 		t.Fatal(err)
+	}
+	used := false
+	for _, g := range u.Host().Top {
+		used = used || g.Name != "" && g.Mem > 0
+	}
+	if !used {
+		t.Fatalf("nothing uses memory: %+v", u.Host().Top)
 	}
 	v := View{ID: "me", Pid: os.Getpid()}
 	u.fill(&v)
