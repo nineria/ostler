@@ -200,12 +200,18 @@ func (h *Hub) routes(ui fs.FS) http.Handler {
 	mux.HandleFunc("GET /api/tasks", h.hostGuard(func(w http.ResponseWriter, r *http.Request) {
 		jsonOut(w, 200, map[string]any{"tasks": allTasks.List()})
 	}))
-	mux.HandleFunc("GET /api/services/{id}/usage", h.hostGuard(func(w http.ResponseWriter, r *http.Request) {
-		if h.usage == nil {
-			http.NotFound(w, r)
-			return
-		}
-		jsonOut(w, 200, map[string]any{"samples": h.usage.History(r.PathValue("id"), r.URL.Query().Get("range") == "day")})
+	usage := func(view func(r *http.Request, day bool) any) http.HandlerFunc {
+		return h.hostGuard(func(w http.ResponseWriter, r *http.Request) {
+			if h.usage == nil {
+				http.NotFound(w, r)
+				return
+			}
+			jsonOut(w, 200, view(r, r.URL.Query().Get("range") == "day"))
+		})
+	}
+	mux.HandleFunc("GET /api/usage", usage(func(_ *http.Request, day bool) any { return h.usage.Together(day) }))
+	mux.HandleFunc("GET /api/services/{id}/usage", usage(func(r *http.Request, day bool) any {
+		return map[string]any{"samples": h.usage.History(r.PathValue("id"), day)}
 	}))
 
 	mux.HandleFunc("GET /api/services/{id}/logs", h.hostGuard(func(w http.ResponseWriter, r *http.Request) {

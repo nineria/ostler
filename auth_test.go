@@ -49,7 +49,7 @@ func signInAs(t *testing.T, call func(method, path, body, cookie string, head ..
 func TestEveryRouteNeedsTheLogin(t *testing.T) {
 	h, call := loginHub(t, true)
 	routes := []string{
-		"GET /api/services", "GET /api/services/a/logs", "GET /api/logs", "GET /api/tasks",
+		"GET /api/services", "GET /api/services/a/logs", "GET /api/logs", "GET /api/tasks", "GET /api/usage",
 		"GET /api/services/a/usage", "GET /api/meta", "GET /api/services/a/config", "POST /api/services",
 		"PUT /api/services/a", "DELETE /api/services/a", "POST /api/services/a/start", "POST /api/services/a/disable",
 		"POST /api/services/a/buttons/x", "POST /api/logs/clear", "POST /api/logout", "GET /%61pi/services",

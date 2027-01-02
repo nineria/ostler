@@ -12,7 +12,7 @@ Style: warm stone neutrals with one copper accent and a horseshoe mark (`web/src
   `logbuf.go` (log ring, levels), `tasks.go` (the activity list), `usage.go` (CPU and memory from `ps`), `store.go` (saves logs, activity and usage), `auth.go` (the login; every route needs it unless listed in `open`), `api.go` (HTTP API and log streams), `config.go`, `manage.go` (editing services: validate, write
   the file, swap runners).
 - Page: `web/` (React, Tailwind, TanStack Query and ui-sdk, built with Vite+), embedded from `web/dist`.
-  `Overview.tsx` (home), `ServicePage.tsx` (one service and its tabs), `Nav.tsx` (the service list), `Activity.tsx`, `Chart.tsx`.
+  `Overview.tsx` (home), `ServicePage.tsx` (one service and its tabs), `Nav.tsx` (the service list), `Activity.tsx`, `Chart.tsx` (one service), `ServiceCharts.tsx` (all of them).
 - Build: `make` (builds the page, then the binary). Check: `make check`.
 - Page changes without restarting Ostler: run it with `OSTLER_UI=web/dist`, then `cd web && pnpm run build`.
 

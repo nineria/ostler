@@ -268,7 +268,7 @@ function Summary({ s }: { s: Service }) {
               </h2>
               <RangePicker range={range} setRange={setRange} />
             </div>
-            <UsageCharts range={range} id={s.id} cpu={s.use?.cpu} mem={s.use?.mem} />
+            <UsageCharts range={range} id={s.id} use={s.use} />
           </section>
         ))}
     </div>
