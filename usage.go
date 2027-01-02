@@ -5,8 +5,10 @@ import (
 	"math"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,7 +23,7 @@ const (
 	coarseMax   = 288 // one day of coarse points
 )
 
-// Sample is the CPU (100 is one core for a service, the whole machine for the host) and memory in bytes.
+// Sample is the CPU of a service (100 is one core) and memory in bytes.
 type Sample struct {
 	T   int64   `json:"t"` // unix seconds
 	CPU float64 `json:"cpu"`
@@ -62,7 +64,6 @@ type savedSeries struct {
 }
 
 type savedUsage struct {
-	Machine  savedSeries            `json:"machine"`
 	Services map[string]savedSeries `json:"services"`
 }
 
@@ -72,7 +73,7 @@ func (u *Usage) snapshot() savedUsage {
 	save := func(s *series) savedSeries {
 		return savedSeries{append([]Sample{}, s.fine...), append([]Sample{}, s.coarse...)}
 	}
-	out := savedUsage{save(&u.machine), map[string]savedSeries{}}
+	out := savedUsage{map[string]savedSeries{}}
 	for id, s := range u.services {
 		out.Services[id] = save(s)
 	}
@@ -82,7 +83,6 @@ func (u *Usage) snapshot() savedUsage {
 func (u *Usage) restore(saved savedUsage) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	u.machine = series{fine: saved.Machine.Fine, coarse: saved.Machine.Coarse}
 	for id, s := range saved.Services {
 		u.services[id] = &series{fine: s.Fine, coarse: s.Coarse}
 	}
@@ -98,21 +98,32 @@ type HostView struct {
 	Disk      int64   `json:"disk"`
 	DiskTotal int64   `json:"diskTotal"`
 	Started   int64   `json:"started"` // when Ostler started
+	Top       []Group `json:"top"`     // what uses the most CPU or memory
 }
 
-// Usage samples what the services and the machine use.
+// Group is an app or a service with everything it runs. CPU 100 is one core, as for a service.
+type Group struct {
+	Name    string  `json:"name,omitempty"`
+	Service string  `json:"service,omitempty"` // the id, when Ostler runs it
+	Count   int     `json:"count"`
+	CPU     float64 `json:"cpu"`
+	Mem     int64   `json:"mem"`
+}
+
+// Usage samples what the services use, and what uses the machine.
 type Usage struct {
 	mu       sync.Mutex
 	host     HostView
-	machine  series
 	services map[string]*series
 	last     map[string]Sample // services measured in the newest sample
+	ticks    map[int]int64     // CPU time of each process in the newest sample, on Linux
+	ticksAt  time.Time
 }
 
 func newUsage() *Usage {
 	name, _ := os.Hostname()
 	return &Usage{
-		host:     HostView{Name: strings.TrimSuffix(name, ".local"), CPUs: runtime.NumCPU(), Started: time.Now().Unix()},
+		host:     HostView{Name: strings.TrimSuffix(name, ".local"), CPUs: runtime.NumCPU(), Started: time.Now().Unix(), Top: []Group{}},
 		services: map[string]*series{}, last: map[string]Sample{},
 	}
 }
@@ -122,13 +133,14 @@ type proc struct {
 	pid, ppid, pgid int
 	cpu             float64
 	mem             int64
+	name            string
 }
 
 func parsePS(out string) []proc {
 	var ps []proc
 	for _, line := range strings.Split(out, "\n") {
 		f := strings.Fields(line)
-		if len(f) != 5 {
+		if len(f) < 6 {
 			continue
 		}
 		pid, e1 := strconv.Atoi(f[0])
@@ -139,13 +151,58 @@ func parsePS(out string) []proc {
 		if e1 != nil || e2 != nil || e3 != nil || e4 != nil || e5 != nil {
 			continue
 		}
-		ps = append(ps, proc{pid, ppid, pgid, cpu, kb * 1024})
+		ps = append(ps, proc{pid, ppid, pgid, cpu, kb * 1024, appName(strings.Join(f[5:], " "))})
 	}
 	return ps
 }
 
-// treeUse adds up a process, its group and everything they started.
-func treeUse(ps []proc, root int) (cpu float64, mem int64) {
+var appPath = regexp.MustCompile(`/([^/]+)\.app/`)
+
+// appName is the outermost macOS app a program belongs to, so an app's helpers count as that app, or else
+// the name of the program.
+func appName(comm string) string {
+	if m := appPath.FindStringSubmatch(comm); m != nil {
+		return m[1]
+	}
+	return strings.TrimPrefix(filepath.Base(comm), "-") // a login shell is called -zsh
+}
+
+// topUse groups the processes by service or app and keeps those among the n highest in CPU or in memory.
+func topUse(ps []proc, owner map[int]string, n int) []Group {
+	type key struct{ service, name string }
+	sums := map[key]*Group{}
+	for _, p := range ps {
+		if p.mem == 0 { // ended, or a worker of the Linux kernel
+			continue
+		}
+		k := key{name: p.name}
+		if id := owner[p.pid]; id != "" {
+			k = key{service: id}
+		}
+		g := sums[k]
+		if g == nil {
+			g = &Group{Name: k.name, Service: k.service}
+			sums[k] = g
+		}
+		g.Count++
+		g.CPU += p.cpu
+		g.Mem += p.mem
+	}
+	all := make([]Group, 0, len(sums))
+	for _, g := range sums {
+		g.CPU = tenth(g.CPU)
+		all = append(all, *g)
+	}
+	sort.Slice(all, func(i, j int) bool { return all[i].Mem > all[j].Mem })
+	top := append([]Group{}, all[:min(n, len(all))]...)
+	rest := all[len(top):]
+	// The n highest in CPU are in top already or among the first n of the rest.
+	sort.Slice(rest, func(i, j int) bool { return rest[i].CPU > rest[j].CPU })
+	return append(top, rest[:min(n, len(rest))]...)
+}
+
+// treeUse adds up a process, its group and everything they started, and returns their pids.
+func treeUse(ps []proc, root int) (cpu float64, mem int64, seen map[int]bool) {
 	children := map[int][]proc{}
 	var queue []proc
 	for _, p := range ps {
@@ -154,7 +211,7 @@ func treeUse(ps []proc, root int) (cpu float64, mem int64) {
 			queue = append(queue, p)
 		}
 	}
-	seen := map[int]bool{}
+	seen = map[int]bool{}
 	for len(queue) > 0 {
 		p := queue[0]
 		queue = queue[1:]
@@ -203,10 +260,44 @@ func memory() (used, total int64) {
 	return parseVMStat(string(stat)), total
 }
 
+// statTicks is the CPU time in a line of /proc/<pid>/stat, in hundredths of a second. The name before it is
+// in brackets and can hold spaces and brackets itself.
+func statTicks(stat string) (int64, bool) {
+	f := strings.Fields(stat[strings.LastIndex(stat, ")")+1:])
+	if len(f) < 13 {
+		return 0, false
+	}
+	user, e1 := strconv.ParseInt(f[11], 10, 64)
+	system, e2 := strconv.ParseInt(f[12], 10, 64)
+	return user + system, e1 == nil && e2 == nil
+}
+
+func readTicks(ps []proc) map[int]int64 {
+	ticks := map[int]int64{}
+	for _, p := range ps {
+		raw, _ := os.ReadFile("/proc/" + strconv.Itoa(p.pid) + "/stat")
+		if t, ok := statTicks(string(raw)); ok {
+			ticks[p.pid] = t
+		}
+	}
+	return ticks
+}
+
+// recentCPU replaces what ps says on Linux, an average over a process's whole life, by what it used since
+// the last sample. A process that is new since then keeps its average, which is as recent.
+func recentCPU(ps []proc, now, before map[int]int64, seconds float64) {
+	for i, p := range ps {
+		t, ok := now[p.pid]
+		old, had := before[p.pid]
+		if ok && had && t >= old && seconds > 0 {
+			ps[i].cpu = float64(t-old) / seconds
+		}
+	}
+}
+
 // sample measures once. pids are the running services' processes.
 func (u *Usage) sample(pids map[string]int, known map[string]bool) error {
-	// shortcut: on Linux ps reports CPU averaged over a process's life; read /proc/*/stat if that matters.
-	cmd := exec.Command("ps", "-axo", "pid=,ppid=,pgid=,%cpu=,rss=")
+	cmd := exec.Command("ps", "-axo", "pid=,ppid=,pgid=,%cpu=,rss=,comm=") // comm, not args: arguments can hold secrets
 	cmd.Env = append(os.Environ(), "LC_ALL=C")
 	out, err := cmd.Output()
 	if err != nil {
@@ -220,6 +311,11 @@ func (u *Usage) sample(pids map[string]int, known map[string]bool) error {
 	now := time.Now().Unix()
 	u.mu.Lock()
 	defer u.mu.Unlock()
+	if runtime.GOOS == "linux" {
+		ticks, at := readTicks(ps), time.Now()
+		recentCPU(ps, ticks, u.ticks, at.Sub(u.ticksAt).Seconds())
+		u.ticks, u.ticksAt = ticks, at
+	}
 	cpu := 0.0
 	for _, p := range ps {
 		cpu += p.cpu
@@ -228,11 +324,14 @@ func (u *Usage) sample(pids map[string]int, known map[string]bool) error {
 	u.host.Mem, u.host.MemTotal = used, total
 	u.host.DiskTotal = int64(fs.Blocks) * int64(fs.Bsize)
 	u.host.Disk = u.host.DiskTotal - int64(fs.Bavail)*int64(fs.Bsize)
-	u.machine.add(Sample{now, tenth(u.host.CPU), used})
 
 	u.last = map[string]Sample{}
+	owner := map[int]string{}
 	for id, pid := range pids {
-		c, m := treeUse(ps, pid)
+		c, m, tree := treeUse(ps, pid)
+		for p := range tree {
+			owner[p] = id
+		}
 		if m == 0 { // it ended between the list and ps
 			continue
 		}
@@ -244,6 +343,7 @@ func (u *Usage) sample(pids map[string]int, known map[string]bool) error {
 		u.last[id] = Sample{now, tenth(c), m}
 		s.add(u.last[id])
 	}
+	u.host.Top = topUse(ps, owner, 8)
 	for id := range u.services {
 		if !known[id] {
 			delete(u.services, id)
@@ -269,15 +369,13 @@ func (u *Usage) fill(v *View) {
 	}
 }
 
-// History returns the samples of a service, or of the machine when id is empty.
+// History returns the samples of a service.
 func (u *Usage) History(id string, day bool) []Sample {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	s := &u.machine
-	if id != "" {
-		if s = u.services[id]; s == nil {
-			return []Sample{}
-		}
+	s := u.services[id]
+	if s == nil {
+		return []Sample{}
 	}
 	if day {
 		return append([]Sample{}, s.coarse...)

@@ -29,7 +29,7 @@ export type Service = {
   use?: Sample;
 };
 
-/** CPU is a percentage: of one core for a service, of the whole machine for the host. Memory is bytes. */
+/** What a service uses: CPU as a percentage of one core, memory in bytes. */
 export type Sample = { t: number; cpu: number; mem: number };
 
 export type Host = {
@@ -41,7 +41,11 @@ export type Host = {
   disk: number;
   diskTotal: number;
   started: number;
+  top: Group[];
 };
+
+/** An app, or a service when Ostler runs it, with everything it started. 100% CPU is one core. */
+export type Group = { name?: string; service?: string; count: number; cpu: number; mem: number };
 
 /** Something that was done to a service, by you or by Ostler. end is 0 while it runs. */
 export type Task = {
@@ -126,13 +130,10 @@ export const getTasks = async () => (await get<{ tasks: Task[] }>("tasks")).task
 
 export type Range = "hour" | "day";
 
-/** The usage history of a service, or of the machine without an id. */
-export const getUsage = async (range: Range, id?: string) =>
-  (
-    await get<{ samples: Sample[] }>(
-      `${id ? `services/${encodeURIComponent(id)}/` : ""}usage?range=${range}`,
-    )
-  ).samples;
+/** The usage history of a service. */
+export const getUsage = async (range: Range, id: string) =>
+  (await get<{ samples: Sample[] }>(`services/${encodeURIComponent(id)}/usage?range=${range}`))
+    .samples;
 
 export type ActionResult = { ok: boolean; output?: string; error?: string };
 

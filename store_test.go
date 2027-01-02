@@ -156,15 +156,12 @@ func TestActivityOutlivesARestart(t *testing.T) {
 func TestUsageOutlivesARestartAndForgetsOldSamples(t *testing.T) {
 	now := time.Now().Unix()
 	u := newUsage()
-	u.machine.add(Sample{T: now - 7200, CPU: 1})
-	u.machine.add(Sample{T: now - 60, CPU: 2})
-	u.services["a"] = &series{fine: []Sample{{T: now, CPU: 3}}}
+	u.services["a"] = &series{}
+	u.services["a"].add(Sample{T: now - 7200, CPU: 1})
+	u.services["a"].add(Sample{T: now - 60, CPU: 2})
 	n := newUsage()
 	n.restore(u.snapshot())
-	if h := n.History("", false); len(h) != 1 || h[0].CPU != 2 {
-		t.Fatalf("machine %+v", h)
-	}
-	if h := n.History("a", false); len(h) != 1 || h[0].CPU != 3 {
+	if h := n.History("a", false); len(h) != 1 || h[0].CPU != 2 {
 		t.Fatalf("service %+v", h)
 	}
 }
