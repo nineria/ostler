@@ -224,6 +224,8 @@ editing on, run any command as you. There are no separate users. So:
 
 Treat `ostler.json` like a shell script, because it is one, and the page can now edit it.
 
+Found a security problem? [SECURITY.md](SECURITY.md) says how to report it privately.
+
 ## Start it automatically
 
 ### macOS
@@ -305,7 +307,7 @@ OSTLER_UI=web/dist ./ostler          # serve the page from disk, then rebuild it
 cd web && pnpm run build
 ```
 
-Open pull requests against `develop` and run `make check` locally first; GitHub runs it on Linux and macOS too.
+[CONTRIBUTING.md](CONTRIBUTING.md) explains how to report a bug or send a change. Pull requests go to `develop`.
 `develop` reaches `main` by a pull request merged by hand.
 
 To publish a release, push a tag such as `v0.1.0`. GitHub builds the downloads, tests one and publishes them.
