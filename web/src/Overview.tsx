@@ -2,11 +2,6 @@ import { useState } from "react";
 import { Button } from "@ui-sdk/react/button";
 import { Checkbox, CheckboxIndicator } from "@ui-sdk/react/checkbox";
 import { Meter, MeterIndicator, MeterLabel, MeterTrack } from "@ui-sdk/react/meter";
-import {
-  SegmentedControl,
-  SegmentedControlIndicator,
-  SegmentedControlItem,
-} from "@ui-sdk/react/segmented-control";
 import { Activity } from "./Activity";
 import {
   ago,
@@ -15,10 +10,12 @@ import {
   needsAttention,
   percent,
   reasonOf,
+  share,
   statusOf,
   type Host,
   type Service,
 } from "./api";
+import { ServiceCharts } from "./ServiceCharts";
 import { matches } from "./Nav";
 import {
   Lamp,
@@ -76,79 +73,6 @@ function Disk({ host }: { host: Host }) {
   );
 }
 
-/** What uses the most CPU or memory on this machine: the services by name, everything else by app. */
-function TopUse({ host, services }: { host: Host; services: Service[] }) {
-  const [by, setBy] = useState<"cpu" | "mem">("cpu");
-  const rows = [...host.top].sort((a, b) => b[by] - a[by]).slice(0, 8);
-  const names = new Map(services.map((s) => [s.id, s.name]));
-  return (
-    <>
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 id="host-h" className="section-title m-0!">
-            Using the most
-          </h2>
-          <p className="num mt-0.5 mb-0 text-[13px] text-label-2">
-            {percent(host.cpu)} of all CPU and {bytes(host.mem)} of {bytes(host.memTotal)} memory in
-            use. In the list, 100% CPU is one core.
-          </p>
-        </div>
-        <SegmentedControl
-          aria-label="Sort by"
-          value={by}
-          onValueChange={(v) => setBy(v as "cpu" | "mem")}
-          className="w-auto"
-        >
-          <SegmentedControlIndicator />
-          <SegmentedControlItem value="cpu">CPU</SegmentedControlItem>
-          <SegmentedControlItem value="mem">Memory</SegmentedControlItem>
-        </SegmentedControl>
-      </div>
-      <div className="card overflow-hidden">
-        <table className="services" aria-labelledby="host-h">
-          <thead>
-            <tr>
-              <th>Name</th>
-              <th className="text-right">CPU</th>
-              <th className="text-right">Memory</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((g) => (
-              <tr key={g.service ? `service:${g.service}` : `app:${g.name}`}>
-                <td className="py-2! break-words">
-                  {g.service ? (
-                    <a href={serviceHref(g.service)} className="mr-2 font-semibold text-inherit">
-                      {names.get(g.service) ?? g.service}
-                    </a>
-                  ) : (
-                    <span className="mr-2">{g.name}</span>
-                  )}
-                  <span className="inline-block text-[13px] text-label-2">
-                    {[g.service && "Service", g.count > 1 && `${g.count} processes`]
-                      .filter(Boolean)
-                      .join(", ")}
-                  </span>
-                </td>
-                <td
-                  className={`num text-right whitespace-nowrap ${by === "cpu" ? "font-semibold" : "text-label-2"}`}
-                >
-                  {percent(g.cpu)}
-                </td>
-                <td
-                  className={`num text-right whitespace-nowrap ${by === "mem" ? "font-semibold" : "text-label-2"}`}
-                >
-                  {bytes(g.mem)}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </>
-  );
-}
-
 type Key = "name" | "status" | "cpu" | "mem" | "since" | "restarts";
 
 const RANK = { bad: 0, warn: 1, good: 2, idle: 3 };
@@ -162,7 +86,7 @@ const COLUMNS: { key: Key; label: string; value: (s: Service) => number | string
 ];
 
 /** All services in one table: sort by a column, tick several and act on them together. */
-function ServiceTable({ services }: { services: Service[] }) {
+function ServiceTable({ services, host }: { services: Service[]; host?: Host }) {
   const [sort, setSort] = useState<{ key: Key; flip: boolean } | null>(null);
   const [ticked, setTicked] = useState<Set<string>>(new Set());
   const bulk = useBulk();
@@ -296,8 +220,15 @@ function ServiceTable({ services }: { services: Service[] }) {
                   <td className="num text-right" title={why}>
                     {s.use ? percent(s.use.cpu) : <span className="text-label-2">{missing}</span>}
                   </td>
-                  <td className="num text-right" title={why}>
-                    {s.use ? bytes(s.use.mem) : <span className="text-label-2">{missing}</span>}
+                  <td className="num text-right whitespace-nowrap" title={why}>
+                    {s.use && host ? (
+                      <>
+                        {share(s.use.mem, host.memTotal)}{" "}
+                        <span className="text-label-2">({bytes(s.use.mem)})</span>
+                      </>
+                    ) : (
+                      <span className="text-label-2">{missing}</span>
+                    )}
                   </td>
                   <td className="num text-right whitespace-nowrap">
                     {s.kind === "task" || s.disabled ? "–" : ago(s.since)}
@@ -358,16 +289,16 @@ export function Overview({
           <h2 id="services-h" className="section-title">
             Services
           </h2>
-          <ServiceTable services={services.filter((s) => matches(s, query))} />
+          <ServiceTable services={services.filter((s) => matches(s, query))} host={host} />
         </section>
       )}
       {host && (
-        <section aria-labelledby="host-h">
-          <TopUse host={host} services={services} />
-          <div className="card mt-4 p-4">
+        <div className="grid gap-4">
+          <ServiceCharts host={host} services={services} />
+          <div className="card p-4">
             <Disk host={host} />
           </div>
-        </section>
+        </div>
       )}
       <section aria-labelledby="recent-h">
         <div className="flex items-baseline justify-between">

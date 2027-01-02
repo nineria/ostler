@@ -5,10 +5,9 @@ import (
 	"math"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"regexp"
 	"runtime"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,7 +22,8 @@ const (
 	coarseMax   = 288 // one day of coarse points
 )
 
-// Sample is the CPU of a service (100 is one core) and memory in bytes.
+// Sample is the CPU and memory in bytes. For a service CPU 100 is one core here and on disk; the page gets a
+// share of the whole machine, so every number on it can be compared (see ofMachine).
 type Sample struct {
 	T   int64   `json:"t"` // unix seconds
 	CPU float64 `json:"cpu"`
@@ -98,19 +98,9 @@ type HostView struct {
 	Disk      int64   `json:"disk"`
 	DiskTotal int64   `json:"diskTotal"`
 	Started   int64   `json:"started"` // when Ostler started
-	Top       []Group `json:"top"`     // what uses the most CPU or memory
 }
 
-// Group is an app or a service with everything it runs. CPU 100 is one core, as for a service.
-type Group struct {
-	Name    string  `json:"name,omitempty"`
-	Service string  `json:"service,omitempty"` // the id, when Ostler runs it
-	Count   int     `json:"count"`
-	CPU     float64 `json:"cpu"`
-	Mem     int64   `json:"mem"`
-}
-
-// Usage samples what the services use, and what uses the machine.
+// Usage samples what the services use, and what the machine has.
 type Usage struct {
 	mu       sync.Mutex
 	host     HostView
@@ -123,7 +113,7 @@ type Usage struct {
 func newUsage() *Usage {
 	name, _ := os.Hostname()
 	return &Usage{
-		host:     HostView{Name: strings.TrimSuffix(name, ".local"), CPUs: runtime.NumCPU(), Started: time.Now().Unix(), Top: []Group{}},
+		host:     HostView{Name: strings.TrimSuffix(name, ".local"), CPUs: runtime.NumCPU(), Started: time.Now().Unix()},
 		services: map[string]*series{}, last: map[string]Sample{},
 	}
 }
@@ -133,14 +123,13 @@ type proc struct {
 	pid, ppid, pgid int
 	cpu             float64
 	mem             int64
-	name            string
 }
 
 func parsePS(out string) []proc {
 	var ps []proc
 	for _, line := range strings.Split(out, "\n") {
 		f := strings.Fields(line)
-		if len(f) < 6 {
+		if len(f) != 5 {
 			continue
 		}
 		pid, e1 := strconv.Atoi(f[0])
@@ -151,58 +140,13 @@ func parsePS(out string) []proc {
 		if e1 != nil || e2 != nil || e3 != nil || e4 != nil || e5 != nil {
 			continue
 		}
-		ps = append(ps, proc{pid, ppid, pgid, cpu, kb * 1024, appName(strings.Join(f[5:], " "))})
+		ps = append(ps, proc{pid, ppid, pgid, cpu, kb * 1024})
 	}
 	return ps
 }
 
-var appPath = regexp.MustCompile(`/([^/]+)\.app/`)
-
-// appName is the outermost macOS app a program belongs to, so an app's helpers count as that app, or else
-// the name of the program.
-func appName(comm string) string {
-	if m := appPath.FindStringSubmatch(comm); m != nil {
-		return m[1]
-	}
-	return strings.TrimPrefix(filepath.Base(comm), "-") // a login shell is called -zsh
-}
-
-// topUse groups the processes by service or app and keeps those among the n highest in CPU or in memory.
-func topUse(ps []proc, owner map[int]string, n int) []Group {
-	type key struct{ service, name string }
-	sums := map[key]*Group{}
-	for _, p := range ps {
-		if p.mem == 0 { // ended, or a worker of the Linux kernel
-			continue
-		}
-		k := key{name: p.name}
-		if id := owner[p.pid]; id != "" {
-			k = key{service: id}
-		}
-		g := sums[k]
-		if g == nil {
-			g = &Group{Name: k.name, Service: k.service}
-			sums[k] = g
-		}
-		g.Count++
-		g.CPU += p.cpu
-		g.Mem += p.mem
-	}
-	all := make([]Group, 0, len(sums))
-	for _, g := range sums {
-		g.CPU = tenth(g.CPU)
-		all = append(all, *g)
-	}
-	sort.Slice(all, func(i, j int) bool { return all[i].Mem > all[j].Mem })
-	top := append([]Group{}, all[:min(n, len(all))]...)
-	rest := all[len(top):]
-	// The n highest in CPU are in top already or among the first n of the rest.
-	sort.Slice(rest, func(i, j int) bool { return rest[i].CPU > rest[j].CPU })
-	return append(top, rest[:min(n, len(rest))]...)
-}
-
-// treeUse adds up a process, its group and everything they started, and returns their pids.
-func treeUse(ps []proc, root int) (cpu float64, mem int64, seen map[int]bool) {
+// treeUse adds up a process, its group and everything they started.
+func treeUse(ps []proc, root int) (cpu float64, mem int64) {
 	children := map[int][]proc{}
 	var queue []proc
 	for _, p := range ps {
@@ -211,7 +155,7 @@ func treeUse(ps []proc, root int) (cpu float64, mem int64, seen map[int]bool) {
 			queue = append(queue, p)
 		}
 	}
-	seen = map[int]bool{}
+	seen := map[int]bool{}
 	for len(queue) > 0 {
 		p := queue[0]
 		queue = queue[1:]
@@ -297,7 +241,7 @@ func recentCPU(ps []proc, now, before map[int]int64, seconds float64) {
 
 // sample measures once. pids are the running services' processes.
 func (u *Usage) sample(pids map[string]int, known map[string]bool) error {
-	cmd := exec.Command("ps", "-axo", "pid=,ppid=,pgid=,%cpu=,rss=,comm=") // comm, not args: arguments can hold secrets
+	cmd := exec.Command("ps", "-axo", "pid=,ppid=,pgid=,%cpu=,rss=")
 	cmd.Env = append(os.Environ(), "LC_ALL=C")
 	out, err := cmd.Output()
 	if err != nil {
@@ -326,12 +270,8 @@ func (u *Usage) sample(pids map[string]int, known map[string]bool) error {
 	u.host.Disk = u.host.DiskTotal - int64(fs.Bavail)*int64(fs.Bsize)
 
 	u.last = map[string]Sample{}
-	owner := map[int]string{}
 	for id, pid := range pids {
-		c, m, tree := treeUse(ps, pid)
-		for p := range tree {
-			owner[p] = id
-		}
+		c, m := treeUse(ps, pid)
 		if m == 0 { // it ended between the list and ps
 			continue
 		}
@@ -343,13 +283,17 @@ func (u *Usage) sample(pids map[string]int, known map[string]bool) error {
 		u.last[id] = Sample{now, tenth(c), m}
 		s.add(u.last[id])
 	}
-	u.host.Top = topUse(ps, owner, 8)
 	for id := range u.services {
 		if !known[id] {
 			delete(u.services, id)
 		}
 	}
 	return nil
+}
+
+// ofMachine turns CPU where 100 is one core into a share of the whole machine.
+func (u *Usage) ofMachine(cpu float64) float64 {
+	return math.Round(cpu/float64(u.host.CPUs)*100) / 100
 }
 
 func tenth(f float64) float64 { return math.Round(f*10) / 10 }
@@ -365,11 +309,12 @@ func (u *Usage) fill(v *View) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	if s, ok := u.last[v.ID]; ok && v.Pid != 0 {
+		s.CPU = u.ofMachine(s.CPU)
 		v.Use = &s
 	}
 }
 
-// History returns the samples of a service.
+// History returns the samples of a service, with CPU as a share of the whole machine.
 func (u *Usage) History(id string, day bool) []Sample {
 	u.mu.Lock()
 	defer u.mu.Unlock()
@@ -377,10 +322,73 @@ func (u *Usage) History(id string, day bool) []Sample {
 	if s == nil {
 		return []Sample{}
 	}
+	out := append([]Sample{}, s.fine...)
 	if day {
-		return append([]Sample{}, s.coarse...)
+		out = append([]Sample{}, s.coarse...)
 	}
-	return append([]Sample{}, s.fine...)
+	for i := range out {
+		out[i].CPU = u.ofMachine(out[i].CPU)
+	}
+	return out
+}
+
+// Together is every service on the same points in time, for one chart. CPU is a share of the whole machine.
+type Together struct {
+	T        []int64          `json:"t"`
+	Step     int64            `json:"step"` // seconds between points
+	Services map[string]Lines `json:"services"`
+}
+
+type Lines struct {
+	CPU []float64 `json:"cpu"`
+	Mem []int64   `json:"mem"`
+}
+
+// averages are the means of the samples in each step of time.
+func averages(s []Sample, step int64) map[int64]Sample {
+	n := map[int64]int64{}
+	out := map[int64]Sample{}
+	for _, v := range s {
+		k := v.T / step * step
+		sum := out[k]
+		out[k] = Sample{k, sum.CPU + v.CPU, sum.Mem + v.Mem}
+		n[k]++
+	}
+	for k, v := range out {
+		out[k] = Sample{k, v.CPU / float64(n[k]), v.Mem / n[k]}
+	}
+	return out
+}
+
+// Together averages over 30 seconds, or over 10 minutes for a day, so each step has a sample of everything
+// that ran. A service that didn't run counts as 0.
+func (u *Usage) Together(day bool) Together {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	step := int64(30)
+	pick := func(s *series) []Sample { return s.fine }
+	if day {
+		step = 600
+		pick = func(s *series) []Sample { return s.coarse }
+	}
+	out := Together{T: []int64{}, Step: step, Services: map[string]Lines{}}
+	all := map[string]map[int64]Sample{}
+	for id, s := range u.services {
+		all[id] = averages(pick(s), step)
+		for t := range all[id] {
+			out.T = append(out.T, t)
+		}
+	}
+	slices.Sort(out.T)
+	out.T = slices.Compact(out.T)
+	for id, at := range all {
+		l := Lines{make([]float64, len(out.T)), make([]int64, len(out.T))}
+		for i, t := range out.T {
+			l.CPU[i], l.Mem[i] = u.ofMachine(at[t].CPU), at[t].Mem
+		}
+		out.Services[id] = l
+	}
+	return out
 }
 
 // inDocker matches a service whose work happens in a container, where the process here is only the client.

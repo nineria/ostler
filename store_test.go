@@ -160,6 +160,7 @@ func TestUsageOutlivesARestartAndForgetsOldSamples(t *testing.T) {
 	u.services["a"].add(Sample{T: now - 7200, CPU: 1})
 	u.services["a"].add(Sample{T: now - 60, CPU: 2})
 	n := newUsage()
+	n.host.CPUs = 1
 	n.restore(u.snapshot())
 	if h := n.History("a", false); len(h) != 1 || h[0].CPU != 2 {
 		t.Fatalf("service %+v", h)

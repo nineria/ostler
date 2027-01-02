@@ -6,19 +6,20 @@ import {
   SegmentedControlItem,
 } from "@ui-sdk/react/segmented-control";
 import { bytes, getUsage, percent, type Range, type Sample } from "./api";
+import { useServices } from "./shared";
 
-const HEIGHT = 132;
-const TOP = 10;
-const BOTTOM = 20;
-const LEFT = 52;
-const SPAN = { hour: 3600, day: 86400 };
+export const HEIGHT = 132;
+export const TOP = 10;
+export const BOTTOM = 20;
+export const LEFT = 52;
+export const SPAN = { hour: 3600, day: 86400 };
 const STEP = { hour: 5, day: 300 };
 
-const time = (t: number) =>
+export const time = (t: number) =>
   new Date(t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
 
 /** A round number at or above the highest value, so the axis reads well. */
-function ceiling(max: number, unit: number): number {
+export function ceiling(max: number, unit: number): number {
   const n = Math.max(max / unit, 1e-9);
   const pow = 10 ** Math.floor(Math.log10(n));
   return ([1, 2, 4, 5, 10].find((m) => m * pow >= n) ?? 10) * pow * unit;
@@ -199,20 +200,11 @@ export function RangePicker({ range, setRange }: { range: Range; setRange: (r: R
   );
 }
 
-const GB = 1024 ** 3;
+/** The top of an axis of percentages: a round number that fits, and never so small that noise looks big. */
+export const fit = (peak: number) => Math.max(1, ceiling(peak, 1));
 
-/** What a service used over time: CPU and memory, side by side. */
-export function UsageCharts({
-  range,
-  id,
-  cpu,
-  mem,
-}: {
-  range: Range;
-  id: string;
-  cpu?: number;
-  mem?: number;
-}) {
+/** What a service used over time, as a share of the whole machine: CPU and memory, side by side. */
+export function UsageCharts({ range, id, use }: { range: Range; id: string; use?: Sample }) {
   const { data = [], isPlaceholderData } = useQuery({
     queryKey: ["usage", id, range],
     queryFn: () => getUsage(range, id),
@@ -221,23 +213,24 @@ export function UsageCharts({
   });
   const peakCpu = Math.max(0, ...data.map((s) => s.cpu));
   const peakMem = Math.max(0, ...data.map((s) => s.mem));
-  const memUnit = peakMem >= GB ? GB : 1024 ** 2;
+  const total = useServices().data?.host?.memTotal ?? 0;
+  const ofTotal = (n: number) => (total ? (n / total) * 100 : 0);
   const cards = [
     {
       title: "CPU",
-      now: cpu === undefined ? "–" : percent(cpu),
-      note: "100% is one core",
+      now: use ? percent(use.cpu) : "–",
+      note: `Peak ${percent(peakCpu)}`,
       pick: (s: Sample) => s.cpu,
       format: percent,
-      top: Math.max(10, ceiling(peakCpu, 1)),
+      top: fit(peakCpu),
     },
     {
       title: "Memory",
-      now: mem === undefined ? "–" : bytes(mem),
-      note: `Peak ${bytes(peakMem)}`,
-      pick: (s: Sample) => s.mem,
-      format: bytes,
-      top: ceiling(peakMem, memUnit),
+      now: use ? percent(ofTotal(use.mem)) : "–",
+      note: `${use ? `${bytes(use.mem)}. ` : ""}Peak ${percent(ofTotal(peakMem))}`,
+      pick: (s: Sample) => ofTotal(s.mem),
+      format: percent,
+      top: fit(ofTotal(peakMem)),
     },
   ];
   return (
